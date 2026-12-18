@@ -1,0 +1,71 @@
+name: Build iOS IPA (unsigned)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KRKRSDL2_COMMIT: 16a55558a7ef7b00cf8ba64db13dffdc5af93271
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone krkrsdl2 engine (pinned)
+        run: |
+          git clone https://github.com/krkrsdl2/krkrsdl2.git engine/krkrsdl2
+          cd engine/krkrsdl2
+          git checkout "$KRKRSDL2_COMMIT"
+          git submodule update --init --recursive --depth 1
+
+      - name: Set up default build tools
+        run: brew install make nasm ninja cmake
+
+      # Game data is never embedded. The engine expects an embed path,
+      # so point it at an empty placeholder directory.
+      - name: Prepare empty embed placeholder
+        run: |
+          mkdir -p embed
+          touch embed/.keep
+
+      - name: Configure project
+        run: |
+          cmake -S engine/krkrsdl2 -B build -GXcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEMBED_DATA_PATH="$GITHUB_WORKSPACE/embed"
+
+      - name: Build project
+        run: |
+          set -o pipefail
+          cmake --build build --config Release 2>&1 | tee build.log
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/krkrsdl2.app Payload/
+          zip -r amagami0make-unsigned.ipa Payload
+          ls -lh amagami0make-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: amagami0make-ios-unsigned
+          path: amagami0make-unsigned.ipa
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
