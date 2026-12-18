@@ -35,6 +35,12 @@ jobs:
           ZCONF=engine/krkrsdl2/external/krkrz/external/freetype/src/gzip/zconf.h
           sed -i '' 's/#if !defined(MACOS) && !defined(TARGET_OS_MAC)/#if 1/' "$ZCONF"
           grep -A1 '^#if 1' "$ZCONF" | head -2
+
+      # iOS shell: folder picker + bookmark, sandbox project folder,
+      # script overlay. See ios-shell/ and tools/apply_engine_patches.py.
+      - name: Apply Amagami shell patches
+        run: python3 tools/apply_engine_patches.py engine/krkrsdl2 "$GITHUB_WORKSPACE"
+
       - name: Set up default build tools
         run: brew install make nasm ninja cmake
 
@@ -50,6 +56,7 @@ jobs:
           cmake -S engine/krkrsdl2 -B build -GXcode \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_BUILD_TYPE=Release \
+            -DOPTION_ENABLE_EXTERNAL_PLUGINS=OFF \
             -DEMBED_DATA_PATH="$GITHUB_WORKSPACE/embed"
 
       - name: Build project
