@@ -337,6 +337,36 @@ def main() -> None:
         with cmake.open("a", encoding="utf-8") as f:
             f.write("set_source_files_properties(src/plugins/kagparser/KAGParser.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)\n")
 
+    # Ogg Vorbis: wuvorbis.dll cannot load on iOS, so register a static
+    # stb_vorbis based TSS decoder instead ([loadplugin] stays a no-op).
+    vorbis_src = repo / "ios-shell/vorbis"
+    vorbis_dst = engine / "src/plugins/vorbis"
+    vorbis_dst.mkdir(parents=True, exist_ok=True)
+    for name in ("AmagamiVorbisDecoder.cpp", "AmagamiVorbisDecoder.h",
+                 "stb_vorbis.h"):
+        shutil.copyfile(vorbis_src / name, vorbis_dst / name)
+    wave_impl = engine / "src/core/sound/sdl2/WaveImpl.cpp"
+    replace_once(
+        wave_impl,
+        "\t\tTVPRegisterWaveDecoderCreator(&TVPTSSWaveDecoderCreator);\n"
+        "\t\tTVPTSSWaveDecoderCreatorRegistered = true;",
+        "\t\tTVPRegisterWaveDecoderCreator(&TVPTSSWaveDecoderCreator);\n"
+        "\t\textern void AmagamiRegisterVorbisDecoder();\n"
+        "\t\tAmagamiRegisterVorbisDecoder();\n"
+        "\t\tTVPTSSWaveDecoderCreatorRegistered = true;",
+        "vorbis decoder registration",
+    )
+    cmake_text = cmake.read_text(encoding="utf-8")
+    if "vorbis/AmagamiVorbisDecoder.cpp" not in cmake_text:
+        with cmake.open("a", encoding="utf-8") as f:
+            f.write(
+                "\n# Ogg Vorbis decoder (static)\n"
+                "target_sources(krkrsdl2 PRIVATE src/plugins/vorbis/AmagamiVorbisDecoder.cpp)\n"
+                "target_include_directories(krkrsdl2 PRIVATE src/plugins/vorbis)\n"
+                "set_source_files_properties(src/plugins/vorbis/AmagamiVorbisDecoder.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)\n"
+            )
+        print("patched CMakeLists vorbis sources")
+
     # 6. App icon.
     icon_src = repo / "ios-shell/AppIcon.appiconset"
     icon_dst = (engine / "src/resources/ios/Images.xcassets"
