@@ -247,7 +247,16 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
     startup = ReplaceOnce(startup, @"Scripts.execStorage(\"system/Initialize.tjs\");",
                           @"try { Font.addFont(System.exePath + \"font.ttf\"); }\n"
                           "catch (e) { Debug.message(\"[amagami] Font.addFont failed: \" + e.message); }\n"
-                          "Storages.addAutoPath(System.exePath + \"data.xp3>\");\n"
+                          "var _xp3 = System.exePath + \"data.xp3>\";\n"
+                          "Storages.addAutoPath(_xp3);\n"
+                          "Storages.addAutoPath(_xp3 + \"system/\");\n"
+                          "Storages.addAutoPath(_xp3 + \"scenario/\");\n"
+                          "Storages.addAutoPath(_xp3 + \"bgimage/\");\n"
+                          "Storages.addAutoPath(_xp3 + \"image/\");\n"
+                          "Storages.addAutoPath(_xp3 + \"rule/\");\n"
+                          "Storages.addAutoPath(_xp3 + \"sys_graphic/\");\n"
+                          "var _fg = [\"01TUK\",\"02RIH\",\"03CAO\",\"04SAE\",\"05AII\",\"06HAR\",\"07MIY\",\"08RIS\",\"09UME\",\"10MAY\",\"11KAN\",\"12MAN\",\"13KAO\",\"14AYU\",\"15YUK\"];\n"
+                          "for(var _i = 0; _i < _fg.count; _i++) Storages.addAutoPath(_xp3 + \"fgimage/\" + _fg[_i] + \"/\");\n"
                           "Scripts.execStorage(\"system/Initialize.tjs\");",
                           @"startup font");
     if (!startup) return NO;
