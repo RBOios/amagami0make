@@ -426,7 +426,7 @@ extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
         storage.clear();
         newArgv.clear();
         storage.push_back((*argv)[0]);
-        storage.push_back(gProjectPath.UTF8String);
+        storage.push_back(std::string(gProjectPath.UTF8String) + "/");
         storage.push_back(std::string("-datapath=") + gDataPath.UTF8String);
         storage.push_back("-debugwin=no");
         for (auto &s : storage) newArgv.push_back(const_cast<char *>(s.c_str()));
