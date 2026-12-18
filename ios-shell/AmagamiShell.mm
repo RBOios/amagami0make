@@ -306,6 +306,7 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
     // their original one-tap behaviour.
     NSString *messageLayer = ExtractXP3Script(xp3, @"system/MessageLayer.tjs");
     if (!messageLayer) { ShellLog(@"MessageLayer.tjs extract failed"); return NO; }
+    messageLayer = [messageLayer stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
     messageLayer = ReplaceOnce(messageLayer,
         @"\tfunction onMouseUp(x, y, button, shift)\n"
         "\t{\n"
@@ -326,7 +327,7 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
         "\t\t\t}\n"
         "\t\t}",
         @"messagelayer two-tap click");
-    if (!messageLayer) return NO;
+    if (!messageLayer) { ShellLog(@"two-tap overlay skipped"); goto overlayDone; }
     messageLayer = ReplaceOnce(messageLayer,
         @"\tfunction onMouseLeave()\n"
         "\t{\n"
@@ -337,10 +338,11 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
         "\t\t\tglobal.__amagamiArmedGuideButton = void;\n"
         "\t\tif(!parent.selProcessLock && onleave !== void) Scripts.eval(onleave);",
         @"messagelayer two-tap disarm");
-    if (!messageLayer) return NO;
+    if (!messageLayer) { ShellLog(@"two-tap overlay skipped"); goto overlayDone; }
     if (!WriteScript([projectPath stringByAppendingPathComponent:@"system/MessageLayer.tjs"], messageLayer))
         return NO;
 
+overlayDone:
     ShellLog(@"overlay generated");
     return YES;
 }
