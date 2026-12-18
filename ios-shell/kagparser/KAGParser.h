@@ -20,7 +20,7 @@
 #undef TJS_NCM_REG_THIS
 #define TJS_NCM_REG_THIS classobj
 #undef TJS_NATIVE_SET_ClassID
-#define TJS_NATIVE_SET_ClassID
+#define TJS_NATIVE_SET_ClassID ClassID_KAGParser = TJS_NCM_CLASSID;
 #include "tjsHashSearch.h"
 #include <vector>
 using namespace TJS;
