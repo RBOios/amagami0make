@@ -161,6 +161,52 @@ def main() -> None:
         "entrypoint exception log",
     )
 
+    # Application exception diagnostics.
+    app_cpp = engine / "src/core/environ/sdl2/Application.cpp"
+    replace_once(
+        app_cpp,
+        '#include <assert.h>',
+        '#include <assert.h>\n#include <cstdio>',
+        "application diagnostics include",
+    )
+    replace_once(
+        app_cpp,
+        "\t} catch( const Exception &exception ) {",
+        "\t} catch( const Exception &exception ) {\n"
+        '\t\tfprintf(stderr, "[engine] Exception: %s\\n", ttstr(exception.what()).AsNarrowStdString().c_str());',
+        "application Exception log",
+    )
+    replace_once(
+        app_cpp,
+        "\t} catch( const TJS::eTJSScriptError &e ) {",
+        "\t} catch( const TJS::eTJSScriptError &e ) {\n"
+        '\t\tfprintf(stderr, "[engine] eTJSScriptError: %s\\n", e.GetMessage().AsNarrowStdString().c_str());',
+        "application script error log",
+    )
+    replace_once(
+        app_cpp,
+        "\t} catch( const TJS::eTJS &e) {",
+        "\t} catch( const TJS::eTJS &e) {\n"
+        '\t\tfprintf(stderr, "[engine] eTJS: %s\\n", e.GetMessage().AsNarrowStdString().c_str());',
+        "application eTJS log",
+    )
+    replace_once(
+        app_cpp,
+        "\t} catch( const std::exception &e ) {\n\t\tShowException( ttstr(e.what()).c_str() );",
+        "\t} catch( const std::exception &e ) {\n"
+        '\t\tfprintf(stderr, "[engine] std::exception: %s\\n", e.what());\n'
+        "\t\tShowException( ttstr(e.what()).c_str() );",
+        "application std exception log",
+    )
+    replace_once(
+        app_cpp,
+        "\t\tif(TVPProjectDirSelected) TVPInitializeStartupScript();",
+        '\t\tfprintf(stderr, "[engine] project selected=%d, startup script\\n", (int)TVPProjectDirSelected);\n'
+        "\t\tif(TVPProjectDirSelected) TVPInitializeStartupScript();\n"
+        '\t\tfprintf(stderr, "[engine] startup script done\\n");',
+        "application startup log",
+    )
+
     # 6. App icon.
     icon_src = repo / "ios-shell/AppIcon.appiconset"
     icon_dst = (engine / "src/resources/ios/Images.xcassets"
