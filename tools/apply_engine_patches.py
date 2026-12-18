@@ -73,7 +73,7 @@ def main() -> None:
             "if(IOS)\n"
             "    target_sources(krkrsdl2 PRIVATE ios-shell/AmagamiShell.mm)\n"
             "    target_include_directories(krkrsdl2 PRIVATE ios-shell)\n"
-            "    target_link_libraries(krkrsdl2 PRIVATE z "
+            "    target_link_libraries(krkrsdl2 z "
             "\"-framework UniformTypeIdentifiers\")\n"
             "endif()\n"
         )
