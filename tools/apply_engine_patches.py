@@ -88,6 +88,11 @@ def main() -> None:
             "endif()\n"
         )
     print("patched CMakeLists shell sources")
+    text = cmake.read_text(encoding="utf-8")
+    if "AVFoundation" not in text:
+        with cmake.open("a", encoding="utf-8") as f:
+            f.write("\nif(IOS)\n    target_link_libraries(krkrsdl2 \"-framework AVFoundation\")\nendif()\n")
+        print("patched CMakeLists AVFoundation")
 
     # 4. Bundle identity (appears in both iOS and macOS property blocks).
     text = cmake.read_text(encoding="utf-8")
