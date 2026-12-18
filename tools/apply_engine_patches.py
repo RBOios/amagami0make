@@ -280,6 +280,23 @@ def main() -> None:
         "project dir found check",
     )
 
+
+    # KAG 3.26 sets Window.innerSunken, which krkrsdl2 only registers under
+    # USE_OBSOLETE_FUNCTIONS. Register those obsolete window properties.
+    window_intf = engine / "external/krkrz/visual/WindowIntf.cpp"
+    replace_once(
+        window_intf,
+        "#ifdef USE_OBSOLETE_FUNCTIONS\nTJS_BEGIN_NATIVE_PROP_DECL(layerLeft)",
+        "TJS_BEGIN_NATIVE_PROP_DECL(layerLeft)",
+        "obsolete window properties guard",
+    )
+    replace_once(
+        window_intf,
+        "TJS_END_NATIVE_PROP_DECL(innerSunken)\n#endif",
+        "TJS_END_NATIVE_PROP_DECL(innerSunken)",
+        "obsolete window properties endif",
+    )
+
     # 6. App icon.
     icon_src = repo / "ios-shell/AppIcon.appiconset"
     icon_dst = (engine / "src/resources/ios/Images.xcassets"
