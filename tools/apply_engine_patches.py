@@ -11,6 +11,9 @@ from pathlib import Path
 
 def replace_once(path: Path, old: str, new: str, what: str) -> None:
     text = path.read_text(encoding="utf-8")
+    if new in text and old not in text:
+        print(f"already patched {what}")
+        return
     count = text.count(old)
     if count != 1:
         raise SystemExit(f"patch failed ({what}): {count} matches in {path}")
@@ -71,7 +74,10 @@ def main() -> None:
         shutil.rmtree(shell_dst)
     shutil.copytree(repo / "ios-shell", shell_dst)
     cmake = engine / "CMakeLists.txt"
-    with cmake.open("a", encoding="utf-8") as f:
+    if "# Amagami iOS shell" in cmake.read_text(encoding="utf-8"):
+        print("already patched CMakeLists shell sources")
+    else:
+      with cmake.open("a", encoding="utf-8") as f:
         f.write(
             "\n# Amagami iOS shell\n"
             "if(IOS)\n"
@@ -85,7 +91,7 @@ def main() -> None:
 
     # 4. Bundle identity (appears in both iOS and macOS property blocks).
     text = cmake.read_text(encoding="utf-8")
-    if text.count("pw.uyjulian.krkrsdl2") < 1:
+    if text.count("pw.uyjulian.krkrsdl2") < 1 and "com.rboios.amagami0make" not in text:
         raise SystemExit("patch failed (bundle id): not found")
     text = text.replace("pw.uyjulian.krkrsdl2", "com.rboios.amagami0make")
     text = text.replace('MACOSX_BUNDLE_BUNDLE_NAME "Kirikiri SDL2"',
@@ -112,6 +118,24 @@ def main() -> None:
         for item in icon_src.iterdir():
             shutil.copy(item, icon_dst / item.name)
         print("patched app icon")
+
+    # 7. Tolerate auto paths without a trailing delimiter.
+    storage_intf = engine / "external/krkrz/base/StorageIntf.cpp"
+    replace_once(
+        storage_intf,
+        "void TVPAddAutoPath(const ttstr & name)\n{\n"
+        "\ttTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);\n\n"
+        "\ttjs_char lastchar = name.GetLastChar();\n"
+        "\tif(lastchar != TVPArchiveDelimiter && lastchar != TJS_W('/') && lastchar != TJS_W('\\\\'))\n"
+        "\t\tTVPThrowExceptionMessage(TVPMissingPathDelimiterAtLast);",
+        "void TVPAddAutoPath(const ttstr & _name)\n{\n"
+        "\ttTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);\n\n"
+        "\tttstr name(_name);\n"
+        "\ttjs_char lastchar = name.GetLastChar();\n"
+        "\tif(lastchar != TVPArchiveDelimiter && lastchar != TJS_W('/') && lastchar != TJS_W('\\\\'))\n"
+        "\t\tname += TJS_W(\"/\");",
+        "TVPAddAutoPath delimiter tolerance",
+    )
 
     print("all engine patches applied")
 
