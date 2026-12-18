@@ -27,6 +27,14 @@ jobs:
           git checkout "$KRKRSDL2_COMMIT"
           git submodule update --init --recursive --depth 1
 
+      # freetype's bundled zconf.h skips its Byte typedef when TARGET_OS_MAC
+      # is defined (always true with the iOS SDK) but nothing includes
+      # MacTypes.h, so ftgzip.c fails to compile. Force the typedef.
+      - name: Patch freetype zconf Byte typedef
+        run: |
+          ZCONF=engine/krkrsdl2/external/krkrz/external/freetype/src/gzip/zconf.h
+          sed -i '' 's/#if !defined(MACOS) && !defined(TARGET_OS_MAC)/#if 1/' "$ZCONF"
+          grep -A1 '^#if 1' "$ZCONF" | head -2
       - name: Set up default build tools
         run: brew install make nasm ninja cmake
 
