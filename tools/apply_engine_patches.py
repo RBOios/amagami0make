@@ -433,6 +433,73 @@ def main() -> None:
         "SetCurrentDirectory delimiter tolerance",
     )
 
+
+    # 8. Two-finger tap -> right click (game rclick menu). The first
+    #    finger also generates a synthetic left mouse event via
+    #    SDL_HINT_TOUCH_MOUSE_EVENTS; when a second finger lands, post a
+    #    right down/up and swallow the pending left-button up so the tap
+    #    does not also advance dialogue / click a button.
+    sdl_app = engine / "src/core/sdl2/SDLApplication.cpp"
+    replace_once(
+        sdl_app,
+        "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
+        "\tif (this->isBeingDeleted)",
+        "static int amagamiFingerCount = 0;\n"
+        "static bool amagamiSuppressLeftUp = false;\n\n"
+        "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
+        "\t// amagami two-finger right click state above\n"
+        "\tif (this->isBeingDeleted)",
+        "two-finger state",
+    )
+    replace_once(
+        sdl_app,
+        "\t\t\t\tcase SDL_MOUSEBUTTONDOWN:\n"
+        "\t\t\t\tcase SDL_MOUSEBUTTONUP:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tif (SDL_IsTextInputActive() && this->imeCompositionStr)",
+        "\t\t\t\tcase SDL_MOUSEBUTTONDOWN:\n"
+        "\t\t\t\tcase SDL_MOUSEBUTTONUP:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tif (event.type == SDL_MOUSEBUTTONUP && amagamiSuppressLeftUp &&\n"
+        "\t\t\t\t\t\tevent.button.button == SDL_BUTTON_LEFT)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tamagamiSuppressLeftUp = false;\n"
+        "\t\t\t\t\t\treturn true;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\tif (SDL_IsTextInputActive() && this->imeCompositionStr)",
+        "two-finger suppress left up",
+    )
+    replace_once(
+        sdl_app,
+        "\t\t\t\tcase SDL_FINGERDOWN:\n"
+        "\t\t\t\tcase SDL_FINGERUP:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tswitch (event.tfinger.type)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
+        "\t\t\t\tcase SDL_FINGERDOWN:\n"
+        "\t\t\t\tcase SDL_FINGERUP:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tif (event.type == SDL_FINGERDOWN)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tamagamiFingerCount++;\n"
+        "\t\t\t\t\t\tif (amagamiFingerCount == 2)\n"
+        "\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
+        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));\n"
+        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));\n"
+        "\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\telse if (amagamiFingerCount > 0)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tamagamiFingerCount--;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\tswitch (event.tfinger.type)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
+        "two-finger right click",
+    )
+
     print("all engine patches applied")
 
 

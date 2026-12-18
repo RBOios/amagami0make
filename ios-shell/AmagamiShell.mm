@@ -365,6 +365,10 @@ static BOOL IsGameFolder(NSURL *url)
 @property (nonatomic, strong) UIButton *pickButton;
 @property (nonatomic, strong) UILabel *folderLabel;
 @property (nonatomic, strong) UIButton *startButton;
+@property (nonatomic, strong) UIButton *sizeButton;
+@property (nonatomic, strong) UIImageView *bgView;
+@property (nonatomic, strong) UIVisualEffectView *blurView;
+@property (nonatomic, assign) BOOL fillMode;
 @end
 
 @implementation AmagamiLauncherViewController
@@ -392,12 +396,17 @@ static BOOL IsGameFolder(NSURL *url)
     blur.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                             UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:blur];
+    self.blurView = blur;
     UIImageView *bg = [[UIImageView alloc] initWithImage:art];
     bg.contentMode = UIViewContentModeScaleAspectFit;
     bg.frame = self.view.bounds;
     bg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                           UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:bg];
+    self.bgView = bg;
+    self.fillMode = [[NSUserDefaults standardUserDefaults]
+        boolForKey:@"AmagamiLauncherFillMode"];
+    [self applyFillMode];
 
     self.pickButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [self.pickButton setTitle:@"게임 폴더 선택" forState:UIControlStateNormal];
@@ -424,13 +433,25 @@ static BOOL IsGameFolder(NSURL *url)
     [self.startButton setTitleColor:UIColor.whiteColor
                            forState:UIControlStateNormal];
     self.startButton.titleLabel.font =
-        [UIFont boldSystemFontOfSize:24];
+        [UIFont boldSystemFontOfSize:21];
     self.startButton.backgroundColor =
         [UIColor.blackColor colorWithAlphaComponent:0.6];
-    self.startButton.layer.cornerRadius = 12;
+    self.startButton.layer.cornerRadius = 10;
     [self.startButton addTarget:self action:@selector(startGame)
                forControlEvents:UIControlEventTouchDown];
     [self.view addSubview:self.startButton];
+
+    self.sizeButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [self.sizeButton setTitle:@"창 크기" forState:UIControlStateNormal];
+    [self.sizeButton setTitleColor:UIColor.whiteColor
+                          forState:UIControlStateNormal];
+    self.sizeButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    self.sizeButton.backgroundColor =
+        [UIColor.blackColor colorWithAlphaComponent:0.6];
+    self.sizeButton.layer.cornerRadius = 10;
+    [self.sizeButton addTarget:self action:@selector(toggleFillMode)
+              forControlEvents:UIControlEventTouchDown];
+    [self.view addSubview:self.sizeButton];
 
     [self refreshFolderUI];
 }
@@ -457,7 +478,8 @@ static BOOL IsGameFolder(NSURL *url)
     CGFloat artW = 800.0;
     CGFloat artH = phone ? 450.0 : 600.0;
     CGSize bounds = self.view.bounds.size;
-    CGFloat scale = MIN(bounds.width / artW, bounds.height / artH);
+    CGFloat scale = self.fillMode ? MAX(bounds.width / artW, bounds.height / artH)
+                                  : MIN(bounds.width / artW, bounds.height / artH);
     CGSize img = CGSizeMake(artW * scale, artH * scale);
     CGPoint origin = CGPointMake((bounds.width - img.width) / 2.0,
                                  (bounds.height - img.height) / 2.0);
@@ -472,8 +494,11 @@ static BOOL IsGameFolder(NSURL *url)
                      img.height * 0.077);
     self.pickButton.frame = yellow;
     self.startButton.frame = CGRectMake(
-        CGRectGetMidX(yellow) - 110.0,
-        CGRectGetMinY(yellow) - 60.0, 220.0, 48.0);
+        CGRectGetMidX(yellow) - 72.0,
+        CGRectGetMinY(yellow) - 52.0, 144.0, 40.0);
+    self.sizeButton.frame = CGRectMake(
+        CGRectGetMaxX(self.startButton.frame) + 8.0,
+        CGRectGetMinY(self.startButton.frame), 76.0, 40.0);
     CGFloat labelW = MAX(yellow.size.width, 340.0);
     CGFloat labelY = phone
         ? CGRectGetMinY(self.startButton.frame) - 40.0
@@ -481,6 +506,24 @@ static BOOL IsGameFolder(NSURL *url)
     self.folderLabel.frame = CGRectMake(
         CGRectGetMidX(yellow) - labelW / 2.0,
         labelY, labelW, 30.0);
+}
+
+- (void)applyFillMode
+{
+    self.bgView.contentMode = self.fillMode
+        ? UIViewContentModeScaleAspectFill
+        : UIViewContentModeScaleAspectFit;
+    self.blurView.hidden = self.fillMode;
+}
+
+- (void)toggleFillMode
+{
+    self.fillMode = !self.fillMode;
+    [[NSUserDefaults standardUserDefaults] setBool:self.fillMode
+                                            forKey:@"AmagamiLauncherFillMode"];
+    [self applyFillMode];
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
 }
 
 - (void)pickFolder
