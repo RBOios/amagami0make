@@ -253,108 +253,164 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
 
 #pragma mark - Folder selection
 
-@interface AmagamiPickerDelegate : NSObject <UIDocumentPickerDelegate>
-@property (nonatomic, strong) NSURL *picked;
-@property (nonatomic, assign) BOOL done;
-@end
-@implementation AmagamiPickerDelegate
-- (void)documentPicker:(UIDocumentPickerViewController *)controller
-    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
-{
-    self.picked = urls.firstObject;
-    self.done = YES;
-}
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
-{
-    self.done = YES;
-}
-@end
-
-static UIWindow *gShellWindow = nil;
-
-// SDL's launch window may have no root view controller yet, so the shell
-// presents the picker from its own window.
-static UIViewController *ShellRootViewController(void)
-{
-    if (!gShellWindow) {
-        UIWindowScene *scene = nil;
-        for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
-            if ([s isKindOfClass:[UIWindowScene class]]) {
-                scene = (UIWindowScene *)s;
-                break;
-            }
-        }
-        gShellWindow = scene ? [[UIWindow alloc] initWithWindowScene:scene]
-                             : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-        UIViewController *root = [[UIViewController alloc] init];
-        root.view.backgroundColor = UIColor.blackColor;
-        UILabel *label = [[UILabel alloc] initWithFrame:root.view.bounds];
-        label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        label.textAlignment = NSTextAlignmentCenter;
-        label.textColor = UIColor.whiteColor;
-        label.numberOfLines = 0;
-        label.text = @"게임 폴더를 선택해줘\n(data.xp3가 있는 폴더)";
-        [root.view addSubview:label];
-        gShellWindow.rootViewController = root;
-        gShellWindow.windowLevel = UIWindowLevelAlert - 1;
-    }
-    [gShellWindow makeKeyAndVisible];
-    return gShellWindow.rootViewController;
-}
-
-static void HideShellWindow(void)
-{
-    gShellWindow.hidden = YES;
-    gShellWindow = nil;
-}
-
 static BOOL IsGameFolder(NSURL *url)
 {
     NSString *xp3 = [[url path] stringByAppendingPathComponent:@"data.xp3"];
     return [[NSFileManager defaultManager] fileExistsAtPath:xp3];
 }
 
-static NSURL *PickGameFolder(void)
+// Launcher screen: background artwork with a yellow button drawn into it.
+// Tapping the yellow button opens the folder picker; once a valid game
+// folder is chosen its name is shown under the button and the start
+// button appears.
+@interface AmagamiLauncherViewController : UIViewController <UIDocumentPickerDelegate>
+@property (nonatomic, strong) NSURL *folderURL;
+@property (nonatomic, assign) BOOL started;
+@property (nonatomic, strong) UIButton *pickButton;
+@property (nonatomic, strong) UILabel *folderLabel;
+@property (nonatomic, strong) UIButton *startButton;
+@end
+
+@implementation AmagamiLauncherViewController
+
+- (void)viewDidLoad
 {
-    while (YES) {
-        AmagamiPickerDelegate *delegate = [[AmagamiPickerDelegate alloc] init];
-        UIDocumentPickerViewController *picker =
-            [[UIDocumentPickerViewController alloc]
-                initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
-        picker.delegate = delegate;
-        picker.allowsMultipleSelection = NO;
-        UIViewController *root = ShellRootViewController();
-        ShellLog(@"presenting folder picker");
-        [root presentViewController:picker animated:YES completion:nil];
-        while (!delegate.done) {
-            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
-                                     beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-        }
-        if (!delegate.picked) continue; // cancelled: ask again
-        NSURL *url = delegate.picked;
-        BOOL scoped = [url startAccessingSecurityScopedResource];
-        if (IsGameFolder(url)) {
-            NSError *error = nil;
-            NSData *bookmark = [url bookmarkDataWithOptions:0
-                             includingResourceValuesForKeys:nil
-                                              relativeToURL:nil error:&error];
-            if (bookmark) {
-                [[NSUserDefaults standardUserDefaults] setObject:bookmark
-                                                          forKey:@"AmagamiGameFolderBookmark"];
-            } else {
-                ShellLog([NSString stringWithFormat:@"bookmark save failed: %@", error]);
-            }
-            (void)scoped;
-            HideShellWindow();
-            return url;
-        }
-        if (scoped) [url stopAccessingSecurityScopedResource];
-        ShellLog(@"picked folder has no data.xp3, asking again");
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.blackColor;
+    UIImageView *bg = [[UIImageView alloc] initWithImage:
+        [UIImage imageNamed:@"LauncherBackground"]];
+    bg.contentMode = UIViewContentModeScaleAspectFill;
+    bg.clipsToBounds = YES;
+    bg.frame = self.view.bounds;
+    bg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                          UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:bg];
+
+    self.pickButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [self.pickButton setTitle:@"게임 폴더 선택" forState:UIControlStateNormal];
+    [self.pickButton setTitleColor:UIColor.blackColor
+                          forState:UIControlStateNormal];
+    self.pickButton.titleLabel.font =
+        [UIFont boldSystemFontOfSize:22];
+    [self.pickButton addTarget:self action:@selector(pickFolder)
+              forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.pickButton];
+
+    self.folderLabel = [[UILabel alloc] init];
+    self.folderLabel.textAlignment = NSTextAlignmentCenter;
+    self.folderLabel.textColor = UIColor.whiteColor;
+    self.folderLabel.font = [UIFont systemFontOfSize:16];
+    self.folderLabel.backgroundColor =
+        [UIColor.blackColor colorWithAlphaComponent:0.55];
+    self.folderLabel.layer.cornerRadius = 8;
+    self.folderLabel.layer.masksToBounds = YES;
+    [self.view addSubview:self.folderLabel];
+
+    self.startButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [self.startButton setTitle:@"게임 시작 ▶" forState:UIControlStateNormal];
+    [self.startButton setTitleColor:UIColor.whiteColor
+                           forState:UIControlStateNormal];
+    self.startButton.titleLabel.font =
+        [UIFont boldSystemFontOfSize:24];
+    self.startButton.backgroundColor =
+        [UIColor.blackColor colorWithAlphaComponent:0.6];
+    self.startButton.layer.cornerRadius = 12;
+    [self.startButton addTarget:self action:@selector(startGame)
+               forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.startButton];
+
+    [self refreshFolderUI];
+}
+
+- (void)refreshFolderUI
+{
+    if (self.folderURL) {
+        self.folderLabel.text =
+            [NSString stringWithFormat:@"폴더: %@",
+                self.folderURL.lastPathComponent];
+    } else {
+        self.folderLabel.text = @"게임 폴더가 선택되지 않았어요 (data.xp3가 있는 폴더)";
     }
 }
 
+// The yellow button is part of the 800x600 artwork; place the touch
+// target and labels relative to the aspect-fill image rect.
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    CGSize bounds = self.view.bounds.size;
+    CGFloat scale = MAX(bounds.width / 800.0, bounds.height / 600.0);
+    CGSize img = CGSizeMake(800.0 * scale, 600.0 * scale);
+    CGPoint origin = CGPointMake((bounds.width - img.width) / 2.0,
+                                 (bounds.height - img.height) / 2.0);
+    CGRect yellow = CGRectMake(origin.x + img.width * 0.456,
+                               origin.y + img.height * 0.792,
+                               img.width * 0.397,
+                               img.height * 0.086);
+    self.pickButton.frame = yellow;
+    CGFloat labelW = MAX(yellow.size.width, 340.0);
+    self.folderLabel.frame = CGRectMake(
+        CGRectGetMidX(yellow) - labelW / 2.0,
+        CGRectGetMaxY(yellow) + 10.0, labelW, 30.0);
+    self.startButton.frame = CGRectMake(
+        CGRectGetMidX(yellow) - 110.0,
+        CGRectGetMinY(yellow) - 60.0, 220.0, 48.0);
+}
+
+- (void)pickFolder
+{
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc]
+            initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    ShellLog(@"presenting folder picker");
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
+{
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    if (!IsGameFolder(url)) {
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        self.folderLabel.text = @"data.xp3가 있는 폴더를 골라줘";
+        ShellLog(@"picked folder has no data.xp3");
+        return;
+    }
+    NSError *error = nil;
+    NSData *bookmark = [url bookmarkDataWithOptions:0
+                     includingResourceValuesForKeys:nil
+                                      relativeToURL:nil error:&error];
+    if (bookmark) {
+        [[NSUserDefaults standardUserDefaults] setObject:bookmark
+                                                  forKey:@"AmagamiGameFolderBookmark"];
+    } else {
+        ShellLog([NSString stringWithFormat:@"bookmark save failed: %@", error]);
+    }
+    self.folderURL = url;
+    [self refreshFolderUI];
+    ShellLog([NSString stringWithFormat:@"game folder picked: %@", url.path]);
+}
+
+- (void)startGame
+{
+    if (self.folderURL) {
+        self.started = YES;
+    } else {
+        self.folderLabel.text = @"먼저 게임 폴더를 선택해 주세요";
+    }
+}
+
+@end
+
+static UIWindow *gShellWindow = nil;
+
 static NSURL *ResolveGameFolder(void)
 {
+    NSURL *initial = nil;
     NSData *bookmark = [[NSUserDefaults standardUserDefaults]
         dataForKey:@"AmagamiGameFolderBookmark"];
     if (bookmark) {
@@ -365,13 +421,44 @@ static NSURL *ResolveGameFolder(void)
                                          relativeToURL:nil
                                    bookmarkDataIsStale:&stale
                                                  error:&error];
-        if (url && [url startAccessingSecurityScopedResource] && IsGameFolder(url)) {
-            ShellLog([NSString stringWithFormat:@"bookmark restored: %@", url.path]);
-            return url;
+        if (url && [url startAccessingSecurityScopedResource] &&
+            IsGameFolder(url)) {
+            ShellLog([NSString stringWithFormat:@"bookmark restored: %@",
+                                                 url.path]);
+            initial = url;
+        } else {
+            ShellLog([NSString stringWithFormat:@"bookmark unusable: %@",
+                                                 error]);
         }
-        ShellLog([NSString stringWithFormat:@"bookmark unusable: %@", error]);
     }
-    return PickGameFolder();
+
+    // SDL's launch window may have no root view controller yet, so the
+    // launcher lives in the shell's own window.
+    UIWindowScene *scene = nil;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+        if ([s isKindOfClass:[UIWindowScene class]]) {
+            scene = (UIWindowScene *)s;
+            break;
+        }
+    }
+    gShellWindow = scene ? [[UIWindow alloc] initWithWindowScene:scene]
+                         : [[UIWindow alloc]
+                               initWithFrame:UIScreen.mainScreen.bounds];
+    AmagamiLauncherViewController *launcher =
+        [[AmagamiLauncherViewController alloc] init];
+    launcher.folderURL = initial;
+    gShellWindow.rootViewController = launcher;
+    gShellWindow.windowLevel = UIWindowLevelAlert - 1;
+    [gShellWindow makeKeyAndVisible];
+    ShellLog(@"launcher shown");
+    while (!launcher.started) {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    NSURL *url = launcher.folderURL;
+    gShellWindow.hidden = YES;
+    gShellWindow = nil;
+    return url;
 }
 
 #pragma mark - Project folder
