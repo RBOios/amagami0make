@@ -20,12 +20,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache krkrsdl2 engine
+        id: engine-cache
+        uses: actions/cache@v4
+        with:
+          path: engine/krkrsdl2
+          key: krkrsdl2-${{ env.KRKRSDL2_COMMIT }}-v1
+
       - name: Clone krkrsdl2 engine (pinned)
+        if: steps.engine-cache.outputs.cache-hit != 'true'
         run: |
           git clone https://github.com/krkrsdl2/krkrsdl2.git engine/krkrsdl2
           cd engine/krkrsdl2
           git checkout "$KRKRSDL2_COMMIT"
           git submodule update --init --recursive --depth 1
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-ios-${{ github.run_id }}
+          restore-keys: ccache-ios-
 
       # freetype's bundled zconf.h skips its Byte typedef when TARGET_OS_MAC
       # is defined (always true with the iOS SDK) but nothing includes
@@ -42,7 +57,12 @@ jobs:
         run: python3 tools/apply_engine_patches.py engine/krkrsdl2 "$GITHUB_WORKSPACE"
 
       - name: Set up default build tools
-        run: brew install make nasm ninja cmake
+        run: |
+          for tool in make nasm ninja cmake ccache; do
+            command -v "$tool" >/dev/null || brew install "$tool"
+          done
+          chmod +x tools/ccache-clang tools/ccache-clangxx
+          ccache --max-size=2G
 
       # Game data is never embedded. The engine expects an embed path,
       # so point it at an empty placeholder directory.
@@ -57,12 +77,17 @@ jobs:
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_BUILD_TYPE=Release \
             -DOPTION_ENABLE_EXTERNAL_PLUGINS=OFF \
+            -DCMAKE_C_COMPILER="$GITHUB_WORKSPACE/tools/ccache-clang" \
+            -DCMAKE_CXX_COMPILER="$GITHUB_WORKSPACE/tools/ccache-clangxx" \
+            -DCMAKE_OBJC_COMPILER="$GITHUB_WORKSPACE/tools/ccache-clang" \
+            -DCMAKE_OBJCXX_COMPILER="$GITHUB_WORKSPACE/tools/ccache-clangxx" \
             -DEMBED_DATA_PATH="$GITHUB_WORKSPACE/embed"
 
       - name: Build project
         run: |
           set -o pipefail
           cmake --build build --config Release 2>&1 | tee build.log
+          ccache --show-stats
 
       - name: Package unsigned IPA
         run: |
