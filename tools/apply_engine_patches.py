@@ -137,6 +137,35 @@ def main() -> None:
         "TVPAddAutoPath delimiter tolerance",
     )
 
+    replace_once(
+        storage_intf,
+        "void TVPRemoveAutoPath(const ttstr &name)\n{\n"
+        "\ttTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);\n\n"
+        "\ttjs_char lastchar = name.GetLastChar();\n"
+        "\tif(lastchar != TVPArchiveDelimiter && lastchar != TJS_W('/') && lastchar != TJS_W('\\\\'))\n"
+        "\t\tTVPThrowExceptionMessage(TVPMissingPathDelimiterAtLast);",
+        "void TVPRemoveAutoPath(const ttstr &_name)\n{\n"
+        "\ttTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);\n\n"
+        "\tttstr name(_name);\n"
+        "\ttjs_char lastchar = name.GetLastChar();\n"
+        "\tif(lastchar != TVPArchiveDelimiter && lastchar != TJS_W('/') && lastchar != TJS_W('\\\\'))\n"
+        "\t\tname += TJS_W(\"/\");",
+        "TVPRemoveAutoPath delimiter tolerance",
+    )
+    replace_once(
+        storage_intf,
+        "void tTVPStorageMediaManager::SetCurrentDirectory(const ttstr &name)\n{\n"
+        "\ttjs_char ch = name.GetLastChar();\n"
+        "\tif(ch != TJS_W('/') && ch != TJS_W('\\\\') && ch != TVPArchiveDelimiter)\n"
+        "\t\tTVPThrowExceptionMessage(TVPMissingPathDelimiterAtLast);",
+        "void tTVPStorageMediaManager::SetCurrentDirectory(const ttstr &_name)\n{\n"
+        "\tttstr name(_name);\n"
+        "\ttjs_char ch = name.GetLastChar();\n"
+        "\tif(ch != TJS_W('/') && ch != TJS_W('\\\\') && ch != TVPArchiveDelimiter)\n"
+        "\t\tname += TJS_W(\"/\");",
+        "SetCurrentDirectory delimiter tolerance",
+    )
+
     print("all engine patches applied")
 
 
