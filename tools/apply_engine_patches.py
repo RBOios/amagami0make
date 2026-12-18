@@ -110,6 +110,57 @@ def main() -> None:
         "Info.plist file sharing",
     )
 
+    replace_once(
+        plist,
+        "\t<key>NSBluetoothPeripheralUsageDescription</key>",
+        "\t<key>UISupportedInterfaceOrientations</key>\n"
+        "\t<array>\n"
+        "\t\t<string>UIInterfaceOrientationLandscapeLeft</string>\n"
+        "\t\t<string>UIInterfaceOrientationLandscapeRight</string>\n"
+        "\t</array>\n"
+        "\t<key>UISupportedInterfaceOrientations~ipad</key>\n"
+        "\t<array>\n"
+        "\t\t<string>UIInterfaceOrientationLandscapeLeft</string>\n"
+        "\t\t<string>UIInterfaceOrientationLandscapeRight</string>\n"
+        "\t</array>\n"
+        "\t<key>NSBluetoothPeripheralUsageDescription</key>",
+        "Info.plist landscape only",
+    )
+
+    # Entrypoint diagnostics: log stages and exception type.
+    replace_once(
+        entry,
+        '#include "SysInitImpl.h"',
+        '#include "SysInitImpl.h"\n#include <cstdio>\n#include <exception>',
+        "entrypoint diagnostics include",
+    )
+    replace_once(
+        entry,
+        "\t\tif (krkrsdl2_init_platform())",
+        '\t\tfprintf(stderr, "[engine] init_platform\\n");\n'
+        "\t\tif (krkrsdl2_init_platform())",
+        "entrypoint init log",
+    )
+    replace_once(
+        entry,
+        "\t\tkrkrsdl2_run_main_loop();",
+        '\t\tfprintf(stderr, "[engine] run_main_loop\\n");\n'
+        "\t\tkrkrsdl2_run_main_loop();\n"
+        '\t\tfprintf(stderr, "[engine] main loop ended\\n");',
+        "entrypoint loop log",
+    )
+    replace_once(
+        entry,
+        "\tcatch (...)\n\t{\n\t\tTVPTerminateCode = 2;",
+        "\tcatch (const std::exception &e)\n\t{\n"
+        '\t\tfprintf(stderr, "[engine] std::exception: %s\\n", e.what());\n'
+        "\t\tTVPTerminateCode = 2;\n\t\treturn TVPTerminateCode;\n\t}\n"
+        "\tcatch (...)\n\t{\n"
+        '\t\tfprintf(stderr, "[engine] unknown exception\\n");\n'
+        "\t\tTVPTerminateCode = 2;",
+        "entrypoint exception log",
+    )
+
     # 6. App icon.
     icon_src = repo / "ios-shell/AppIcon.appiconset"
     icon_dst = (engine / "src/resources/ios/Images.xcassets"

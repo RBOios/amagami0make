@@ -306,6 +306,11 @@ static BOOL IsGameFolder(NSURL *url)
 
 @implementation AmagamiLauncherViewController
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations
+{
+    return UIInterfaceOrientationMaskLandscape;
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
@@ -388,10 +393,10 @@ static BOOL IsGameFolder(NSURL *url)
     CGSize img = CGSizeMake(800.0 * scale, 600.0 * scale);
     CGPoint origin = CGPointMake((bounds.width - img.width) / 2.0,
                                  (bounds.height - img.height) / 2.0);
-    CGRect yellow = CGRectMake(origin.x + img.width * 0.456,
-                               origin.y + img.height * 0.792,
-                               img.width * 0.397,
-                               img.height * 0.086);
+    CGRect yellow = CGRectMake(origin.x + img.width * 0.356,
+                               origin.y + img.height * 0.763,
+                               img.width * 0.287,
+                               img.height * 0.077);
     self.pickButton.frame = yellow;
     CGFloat labelW = MAX(yellow.size.width, 340.0);
     self.folderLabel.frame = CGRectMake(
