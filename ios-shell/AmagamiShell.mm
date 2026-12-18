@@ -355,7 +355,7 @@ static BOOL IsGameFolder(NSURL *url)
     self.pickButton.titleLabel.font =
         [UIFont boldSystemFontOfSize:22];
     [self.pickButton addTarget:self action:@selector(pickFolder)
-              forControlEvents:UIControlEventTouchUpInside];
+              forControlEvents:UIControlEventTouchDown];
     [self.view addSubview:self.pickButton];
 
     self.folderLabel = [[UILabel alloc] init];
@@ -378,7 +378,7 @@ static BOOL IsGameFolder(NSURL *url)
         [UIColor.blackColor colorWithAlphaComponent:0.6];
     self.startButton.layer.cornerRadius = 12;
     [self.startButton addTarget:self action:@selector(startGame)
-               forControlEvents:UIControlEventTouchUpInside];
+               forControlEvents:UIControlEventTouchDown];
     [self.view addSubview:self.startButton];
 
     [self refreshFolderUI];
@@ -525,6 +525,8 @@ static NSURL *ResolveGameFolder(void)
     gShellWindow.rootViewController = launcher;
     gShellWindow.windowLevel = UIWindowLevelAlert - 1;
     [gShellWindow makeKeyAndVisible];
+    [launcher.view setNeedsLayout];
+    [launcher.view layoutIfNeeded];
     ShellLog(@"launcher shown");
     while (!launcher.started) {
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
