@@ -1,1 +1,1 @@
-{"images":[{"filename":"background.jpg","idiom":"universal","scale":"1x"}],"info":{"author":"xcode","version":1}}
+{"images":[{"filename":"background-iphone.jpg","idiom":"iphone","scale":"1x"},{"filename":"background.jpg","idiom":"ipad","scale":"1x"}],"info":{"author":"xcode","version":1}}
