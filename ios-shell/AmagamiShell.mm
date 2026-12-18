@@ -600,6 +600,7 @@ extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
         storage.push_back(std::string(gProjectPath.UTF8String) + "/");
         storage.push_back(std::string("-datapath=") + gDataPath.UTF8String);
         storage.push_back("-debugwin=no");
+        storage.push_back("-deffont=Pyeojin Gothic");
         for (auto &s : storage) newArgv.push_back(const_cast<char *>(s.c_str()));
         newArgv.push_back(nullptr);
         *argc = (int)storage.size();
