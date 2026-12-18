@@ -16,8 +16,11 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
-#define __TP_STUB_H__
 #include "tp_stub.h"
+#undef TJS_NCM_REG_THIS
+#define TJS_NCM_REG_THIS classobj
+#undef TJS_NATIVE_SET_ClassID
+#define TJS_NATIVE_SET_ClassID
 #include "tjsHashSearch.h"
 #include <vector>
 using namespace TJS;
