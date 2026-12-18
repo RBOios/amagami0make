@@ -239,6 +239,46 @@ def main() -> None:
         "log mirror to stderr",
     )
 
+    # Also log message boxes and termination: System.inform()+System.exit()
+    # (e.g. a failed startup check) quits without any exception or log line,
+    # and the SDL message box cannot be shown before a window exists.
+    app_h = engine / "src/core/environ/sdl2/Application.h"
+    replace_once(
+        app_h,
+        "#include <SDL.h>",
+        "#include <SDL.h>\n#include <cstdio>",
+        "application.h stdio include",
+    )
+    replace_once(
+        app_h,
+        "\t\t\treturn SDL_ShowSimpleMessageBox(type, c_utf8.c_str(), s_utf8.c_str(), nullptr);",
+        '\t\t\tfprintf(stderr, "[engine] MessageDlg [%s]: %s\\n", c_utf8.c_str(), s_utf8.c_str());\n'
+        "\t\t\treturn SDL_ShowSimpleMessageBox(type, c_utf8.c_str(), s_utf8.c_str(), nullptr);",
+        "message dialog log",
+    )
+    replace_once(
+        app_cpp,
+        "void tTVPApplication::Terminate() {\n",
+        "void tTVPApplication::Terminate() {\n"
+        '\tfprintf(stderr, "[engine] Application::Terminate\\n");\n',
+        "terminate log",
+    )
+
+
+    # Upstream bug: the bundle search sets an empty project dir and marks it
+    # selected when nothing was found, so the positional project folder the
+    # shell passes is ignored and startup.tjs cannot be found.
+    sys_init = engine / "src/core/base/sdl2/SysInitImpl.cpp"
+    replace_once(
+        sys_init,
+        "\t\tif (!found_dir.length())\n"
+        "\t\t{\n"
+        "\t\t\tTVPProjectDir = TVPNormalizeStorageName(found_dir);",
+        "\t\tif (found_dir.length())\n"
+        "\t\t{\n"
+        "\t\t\tTVPProjectDir = TVPNormalizeStorageName(found_dir);",
+        "project dir found check",
+    )
 
     # 6. App icon.
     icon_src = repo / "ios-shell/AppIcon.appiconset"
