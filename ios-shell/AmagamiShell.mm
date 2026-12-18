@@ -4,6 +4,7 @@
 // from the user's own data.xp3. No game data is bundled.
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <zlib.h>
 #include <cstring>
@@ -562,6 +563,8 @@ static BOOL PrepareProjectFolder(NSString *gameFolder, NSString *projectPath)
 
 extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
 {
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:nil];
+    [[AVAudioSession sharedInstance] setActive:YES error:nil];
     @autoreleasepool {
         NSArray<NSString *> *support = NSSearchPathForDirectoriesInDomains(
             NSApplicationSupportDirectory, NSUserDomainMask, YES);
