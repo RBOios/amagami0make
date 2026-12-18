@@ -16,6 +16,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+#define __TP_STUB_H__
 #include "tp_stub.h"
 #include "tjsHashSearch.h"
 #include <vector>
