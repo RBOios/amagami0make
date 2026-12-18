@@ -206,6 +206,39 @@ def main() -> None:
         '\t\tfprintf(stderr, "[engine] startup script done\\n");',
         "application startup log",
     )
+    # Engine console log -> stderr (lands in Documents/engine.log).
+    # Script errors at startup (e.g. "Script exception raised" + trace) are only
+    # written to the engine's internal log, and the app then terminates, so
+    # without this the reason for an instant quit is invisible.
+    debug_cpp = engine / "external/krkrz/utils/DebugIntf.cpp"
+    replace_once(
+        debug_cpp,
+        "#include <time.h>\n#include \"DebugIntf.h\"",
+        "#include <time.h>\n#include <cstdio>\n#include <string>\n#include \"DebugIntf.h\"",
+        "debug log include",
+    )
+    replace_once(
+        debug_cpp,
+        "\tif(TVPOnLog) TVPOnLog(buf);\n",
+        "\tif(TVPOnLog) TVPOnLog(buf);\n"
+        "\t{\n"
+        "\t\tstd::string _u8;\n"
+        "\t\tfor(const tjs_char *_c = buf.c_str(); *_c; ++_c)\n"
+        "\t\t{\n"
+        "\t\t\tunsigned long _cp = (unsigned long)(*_c);\n"
+        "\t\t\tif(sizeof(tjs_char) == 2 && _cp >= 0xD800 && _cp <= 0xDBFF &&\n"
+        "\t\t\t\t(unsigned long)_c[1] >= 0xDC00 && (unsigned long)_c[1] <= 0xDFFF)\n"
+        "\t\t\t{ _cp = 0x10000 + ((_cp - 0xD800) << 10) + ((unsigned long)_c[1] - 0xDC00); ++_c; }\n"
+        "\t\t\tif(_cp < 0x80) _u8 += (char)_cp;\n"
+        "\t\t\telse if(_cp < 0x800) { _u8 += (char)(0xC0 | (_cp >> 6)); _u8 += (char)(0x80 | (_cp & 0x3F)); }\n"
+        "\t\t\telse if(_cp < 0x10000) { _u8 += (char)(0xE0 | (_cp >> 12)); _u8 += (char)(0x80 | ((_cp >> 6) & 0x3F)); _u8 += (char)(0x80 | (_cp & 0x3F)); }\n"
+        "\t\t\telse { _u8 += (char)(0xF0 | (_cp >> 18)); _u8 += (char)(0x80 | ((_cp >> 12) & 0x3F)); _u8 += (char)(0x80 | ((_cp >> 6) & 0x3F)); _u8 += (char)(0x80 | (_cp & 0x3F)); }\n"
+        "\t\t}\n"
+        "\t\tfprintf(stderr, \"[krkr] %s\\n\", _u8.c_str());\n"
+        "\t}\n",
+        "log mirror to stderr",
+    )
+
 
     # 6. App icon.
     icon_src = repo / "ios-shell/AppIcon.appiconset"
