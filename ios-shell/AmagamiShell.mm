@@ -11,6 +11,39 @@
 #include <vector>
 #import "AmagamiShell.h"
 
+// Crash diagnostics: write a backtrace to Documents/crash.log.
+#include <csignal>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <unistd.h>
+static char gCrashLogPath[1024] = {0};
+static void CrashHandler(int sig)
+{
+    int fd = open(gCrashLogPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        char buf[64];
+        int n = snprintf(buf, sizeof(buf), "signal %d\n", sig);
+        write(fd, buf, n);
+        void *frames[64];
+        int count = backtrace(frames, 64);
+        backtrace_symbols_fd(frames, count, fd);
+        close(fd);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void InstallCrashHandler(void)
+{
+    NSString *docs = NSSearchPathForDirectoriesInDomains(
+        NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *path = [docs stringByAppendingPathComponent:@"crash.log"];
+    strncpy(gCrashLogPath, path.UTF8String, sizeof(gCrashLogPath) - 1);
+    signal(SIGSEGV, CrashHandler);
+    signal(SIGABRT, CrashHandler);
+    signal(SIGBUS, CrashHandler);
+    signal(SIGILL, CrashHandler);
+}
+
 static NSURL *gGameFolder = nil; // retained, security scope held open
 static NSString *gProjectPath = nil;
 static NSString *gDataPath = nil;
@@ -495,6 +528,7 @@ extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
         [[NSFileManager defaultManager] createDirectoryAtPath:gDataPath
                                   withIntermediateDirectories:YES attributes:nil error:nil];
         gProjectPath = [gDataPath stringByAppendingPathComponent:@"project"];
+        InstallCrashHandler();
         ShellLog(@"shell prepare start");
 
         gGameFolder = ResolveGameFolder();
