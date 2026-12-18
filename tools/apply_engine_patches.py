@@ -119,6 +119,16 @@ def main() -> None:
             shutil.copy(item, icon_dst / item.name)
         print("patched app icon")
 
+    # 6b. Launcher background image.
+    bg_src = repo / "ios-shell/LauncherBackground.imageset"
+    bg_dst = (engine / "src/resources/ios/Images.xcassets"
+              / "LauncherBackground.imageset")
+    if bg_src.exists():
+        bg_dst.mkdir(parents=True, exist_ok=True)
+        for item in bg_src.iterdir():
+            shutil.copy(item, bg_dst / item.name)
+        print("patched launcher background")
+
     # 7. Tolerate auto paths without a trailing delimiter.
     storage_intf = engine / "external/krkrz/base/StorageIntf.cpp"
     replace_once(
