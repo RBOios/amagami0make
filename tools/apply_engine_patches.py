@@ -323,8 +323,14 @@ def main() -> None:
                 "\n# KAGParser (static)\n"
                 "target_sources(krkrsdl2 PRIVATE src/plugins/kagparser/KAGParser.cpp)\n"
                 "target_include_directories(krkrsdl2 PRIVATE src/plugins src/plugins/kagparser)\n"
+                "set_source_files_properties(src/plugins/kagparser/KAGParser.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)\n"
             )
         print("patched CMakeLists kagparser sources")
+
+
+    if "SKIP_PRECOMPILE_HEADERS" not in cmake_text:
+        with cmake.open("a", encoding="utf-8") as f:
+            f.write("set_source_files_properties(src/plugins/kagparser/KAGParser.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)\n")
 
     # 6. App icon.
     icon_src = repo / "ios-shell/AppIcon.appiconset"
