@@ -384,28 +384,41 @@ static BOOL IsGameFolder(NSURL *url)
     }
 }
 
-// The yellow button is part of the 800x600 artwork; place the touch
-// target and labels relative to the aspect-fill image rect.
+// The yellow button is part of the artwork: 800x450 (16:9) on iPhone,
+// 800x600 (4:3) on iPad. Place the touch target and labels relative to
+// the aspect-fit image rect for the current idiom.
 - (void)viewDidLayoutSubviews
 {
     [super viewDidLayoutSubviews];
+    BOOL phone = UIDevice.currentDevice.userInterfaceIdiom ==
+                 UIUserInterfaceIdiomPhone;
+    CGFloat artW = 800.0;
+    CGFloat artH = phone ? 450.0 : 600.0;
     CGSize bounds = self.view.bounds.size;
-    CGFloat scale = MIN(bounds.width / 800.0, bounds.height / 600.0);
-    CGSize img = CGSizeMake(800.0 * scale, 600.0 * scale);
+    CGFloat scale = MIN(bounds.width / artW, bounds.height / artH);
+    CGSize img = CGSizeMake(artW * scale, artH * scale);
     CGPoint origin = CGPointMake((bounds.width - img.width) / 2.0,
                                  (bounds.height - img.height) / 2.0);
-    CGRect yellow = CGRectMake(origin.x + img.width * 0.356,
-                               origin.y + img.height * 0.763,
-                               img.width * 0.287,
-                               img.height * 0.077);
+    CGRect yellow = phone
+        ? CGRectMake(origin.x + img.width * 0.356,
+                     origin.y + img.height * 0.851,
+                     img.width * 0.288,
+                     img.height * 0.102)
+        : CGRectMake(origin.x + img.width * 0.356,
+                     origin.y + img.height * 0.763,
+                     img.width * 0.287,
+                     img.height * 0.077);
     self.pickButton.frame = yellow;
-    CGFloat labelW = MAX(yellow.size.width, 340.0);
-    self.folderLabel.frame = CGRectMake(
-        CGRectGetMidX(yellow) - labelW / 2.0,
-        CGRectGetMaxY(yellow) + 10.0, labelW, 30.0);
     self.startButton.frame = CGRectMake(
         CGRectGetMidX(yellow) - 110.0,
         CGRectGetMinY(yellow) - 60.0, 220.0, 48.0);
+    CGFloat labelW = MAX(yellow.size.width, 340.0);
+    CGFloat labelY = phone
+        ? CGRectGetMinY(self.startButton.frame) - 40.0
+        : CGRectGetMaxY(yellow) + 10.0;
+    self.folderLabel.frame = CGRectMake(
+        CGRectGetMidX(yellow) - labelW / 2.0,
+        labelY, labelW, 30.0);
 }
 
 - (void)pickFolder
