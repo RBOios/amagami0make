@@ -1,0 +1,30 @@
+# Game data must never be committed
+*.xp3
+*.exe
+*.dll
+*.cf
+font.ttf
+*.ksd
+*.kep
+amgm_tg_save/
+amgm_TG_save/
+savedata/
+extracted/
+archive-parts/
+overlay/
+EX[1-6]/
+
+# Build outputs
+*.ipa
+build/
+DerivedData/
+*.xcarchive
+
+# Python
+__pycache__/
+*.pyc
+
+# macOS / Xcode
+.DS_Store
+xcuserdata/
+*.xcuserstate
