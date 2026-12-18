@@ -11,7 +11,7 @@ from pathlib import Path
 
 def replace_once(path: Path, old: str, new: str, what: str) -> None:
     text = path.read_text(encoding="utf-8")
-    if new in text:
+    if old not in text and new in text:
         print(f"already patched {what}")
         return
     count = text.count(old)
