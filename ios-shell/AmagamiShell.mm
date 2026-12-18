@@ -292,6 +292,55 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
     if (!WriteScript([projectPath stringByAppendingPathComponent:@"system/Menus.tjs"], menus))
         return NO;
 
+    // Two-tap selection for the main-menu guide buttons (the EX character
+    // buttons and the left-hand menu buttons in scenario/menu.ks, plus
+    // the same-style omake buttons via wintext_omake). Those are the only
+    // buttons whose onenter shows guide text via a wintext* function;
+    // on a touch screen the first tap both enters
+    // (showing the guide) and clicks, so the guide is never readable.
+    // Suppress the click on the first tap of such a button and only
+    // confirm on a second tap of the same button. Leaving the button
+    // (tapping elsewhere or another button) disarms it, so switching
+    // buttons always shows the new guide first. Buttons without a
+    // wintext onenter (guide-change arrows, every other screen) keep
+    // their original one-tap behaviour.
+    NSString *messageLayer = ExtractXP3Script(xp3, @"system/MessageLayer.tjs");
+    if (!messageLayer) { ShellLog(@"MessageLayer.tjs extract failed"); return NO; }
+    messageLayer = ReplaceOnce(messageLayer,
+        @"\tfunction onMouseUp(x, y, button, shift)\n"
+        "\t{\n"
+        "\t\tif(enabled && button == mbLeft) parent.onButtonClick(linkNum);",
+        @"\tfunction onMouseUp(x, y, button, shift)\n"
+        "\t{\n"
+        "\t\tif(enabled && button == mbLeft)\n"
+        "\t\t{\n"
+        "\t\t\tif(typeof onenter == \"String\" && onenter.indexOf(\"wintext\") != -1 &&\n"
+        "\t\t\t\tglobal.__amagamiArmedGuideButton !== this)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tglobal.__amagamiArmedGuideButton = this;\n"
+        "\t\t\t}\n"
+        "\t\t\telse\n"
+        "\t\t\t{\n"
+        "\t\t\t\tglobal.__amagamiArmedGuideButton = void;\n"
+        "\t\t\t\tparent.onButtonClick(linkNum);\n"
+        "\t\t\t}\n"
+        "\t\t}",
+        @"messagelayer two-tap click");
+    if (!messageLayer) return NO;
+    messageLayer = ReplaceOnce(messageLayer,
+        @"\tfunction onMouseLeave()\n"
+        "\t{\n"
+        "\t\tif(!parent.selProcessLock && onleave !== void) Scripts.eval(onleave);",
+        @"\tfunction onMouseLeave()\n"
+        "\t{\n"
+        "\t\tif(global.__amagamiArmedGuideButton === this)\n"
+        "\t\t\tglobal.__amagamiArmedGuideButton = void;\n"
+        "\t\tif(!parent.selProcessLock && onleave !== void) Scripts.eval(onleave);",
+        @"messagelayer two-tap disarm");
+    if (!messageLayer) return NO;
+    if (!WriteScript([projectPath stringByAppendingPathComponent:@"system/MessageLayer.tjs"], messageLayer))
+        return NO;
+
     ShellLog(@"overlay generated");
     return YES;
 }
