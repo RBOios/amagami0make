@@ -53,7 +53,11 @@ def main() -> None:
         "\tconst char *project = SDL_getenv(\"AMAGAMI_PROJECT_PATH\");\n"
         "\tif (project && project[0])\n"
         "\t{\n"
-        "\t\tstatic ttstr projectpath(TVPNormalizeStorageName(ttstr(project) + TJS_W(\"/\")));\n"
+        "\t\tstatic ttstr projectpath = []() {\n"
+        "\t\t\tttstr p(TVPNormalizeStorageName(ttstr(SDL_getenv(\"AMAGAMI_PROJECT_PATH\")) + TJS_W(\"/\")));\n"
+        "\t\t\tif (p.GetLastChar() != TJS_W('/')) p += TJS_W(\"/\");\n"
+        "\t\t\treturn p;\n"
+        "\t\t}();\n"
         "\t\treturn projectpath;\n"
         "\t}\n"
         "\tstatic ttstr exepath(TVPExtractStoragePath(TVPNormalizeStorageName(ExePath())));\n"
@@ -99,6 +103,15 @@ def main() -> None:
         "\t<key>UIRequiresFullScreen</key>",
         "Info.plist file sharing",
     )
+
+    # 6. App icon.
+    icon_src = repo / "ios-shell/AppIcon.appiconset"
+    icon_dst = (engine / "src/resources/ios/Images.xcassets"
+                / "AppIcon.appiconset")
+    if icon_src.exists() and icon_dst.exists():
+        for item in icon_src.iterdir():
+            shutil.copy(item, icon_dst / item.name)
+        print("patched app icon")
 
     print("all engine patches applied")
 
