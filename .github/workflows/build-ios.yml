@@ -1,4 +1,4 @@
-name: Build iOS IPA (unsigned)
+name: iOS IPA 빌드 (서명 없음)
 
 on:
   push:
@@ -17,17 +17,17 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - name: Checkout repository
+      - name: 저장소 체크아웃
         uses: actions/checkout@v4
 
-      - name: Cache krkrsdl2 engine
+      - name: krkrsdl2 엔진 캐시
         id: engine-cache
         uses: actions/cache@v4
         with:
           path: engine/krkrsdl2
           key: krkrsdl2-${{ env.KRKRSDL2_COMMIT }}-v1
 
-      - name: Clone krkrsdl2 engine (pinned)
+      - name: krkrsdl2 엔진 클론 (고정 커밋)
         if: steps.engine-cache.outputs.cache-hit != 'true'
         run: |
           git clone https://github.com/krkrsdl2/krkrsdl2.git engine/krkrsdl2
@@ -35,7 +35,7 @@ jobs:
           git checkout "$KRKRSDL2_COMMIT"
           git submodule update --init --recursive --depth 1
 
-      - name: Cache ccache
+      - name: ccache 캐시
         uses: actions/cache@v4
         with:
           path: ~/.ccache
@@ -45,7 +45,7 @@ jobs:
       # freetype's bundled zconf.h skips its Byte typedef when TARGET_OS_MAC
       # is defined (always true with the iOS SDK) but nothing includes
       # MacTypes.h, so ftgzip.c fails to compile. Force the typedef.
-      - name: Patch freetype zconf Byte typedef
+      - name: freetype zconf Byte typedef 패치
         run: |
           ZCONF=engine/krkrsdl2/external/krkrz/external/freetype/src/gzip/zconf.h
           sed -i '' 's/#if !defined(MACOS) && !defined(TARGET_OS_MAC)/#if 1/' "$ZCONF"
@@ -53,10 +53,10 @@ jobs:
 
       # iOS shell: folder picker + bookmark, sandbox project folder,
       # script overlay. See ios-shell/ and tools/apply_engine_patches.py.
-      - name: Apply Amagami shell patches
+      - name: 아마가미 셸 패치 적용
         run: python3 tools/apply_engine_patches.py engine/krkrsdl2 "$GITHUB_WORKSPACE"
 
-      - name: Set up default build tools
+      - name: 빌드 도구 준비
         run: |
           for tool in make nasm ninja cmake ccache; do
             command -v "$tool" >/dev/null || brew install "$tool"
@@ -66,12 +66,12 @@ jobs:
 
       # Game data is never embedded. The engine expects an embed path,
       # so point it at an empty placeholder directory.
-      - name: Prepare empty embed placeholder
+      - name: 빈 임베드 폴더 준비
         run: |
           mkdir -p embed
           touch embed/.keep
 
-      - name: Configure project
+      - name: 프로젝트 설정
         run: |
           cmake -S engine/krkrsdl2 -B build -GXcode \
             -DCMAKE_SYSTEM_NAME=iOS \
@@ -83,26 +83,26 @@ jobs:
             -DCMAKE_OBJCXX_COMPILER="$GITHUB_WORKSPACE/tools/ccache-clangxx" \
             -DEMBED_DATA_PATH="$GITHUB_WORKSPACE/embed"
 
-      - name: Build project
+      - name: 프로젝트 빌드
         run: |
           set -o pipefail
           cmake --build build --config Release 2>&1 | tee build.log
           ccache --show-stats
 
-      - name: Package unsigned IPA
+      - name: 서명 없는 IPA 패키징
         run: |
           mkdir -p Payload
           cp -R build/Release-iphoneos/krkrsdl2.app Payload/
           zip -r amagami0make-unsigned.ipa Payload
           ls -lh amagami0make-unsigned.ipa
 
-      - name: Upload IPA artifact
+      - name: IPA 아티팩트 업로드
         uses: actions/upload-artifact@v4
         with:
           name: amagami0make-ios-unsigned
           path: amagami0make-unsigned.ipa
 
-      - name: Upload build log
+      - name: 빌드 로그 업로드
         if: always()
         uses: actions/upload-artifact@v4
         with:
