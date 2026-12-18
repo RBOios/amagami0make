@@ -19,7 +19,9 @@ static void ShellLog(NSString *msg)
 {
     NSLog(@"[amagami-shell] %@", msg);
     if (gDataPath) {
-        NSString *logPath = [gDataPath stringByAppendingPathComponent:@"shell.log"];
+        NSString *docs = NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *logPath = [docs stringByAppendingPathComponent:@"shell.log"];
         NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
         NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:logPath];
         if (!fh) {
@@ -268,16 +270,42 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
 }
 @end
 
-static UIViewController *RootViewController(void)
+static UIWindow *gShellWindow = nil;
+
+// SDL's launch window may have no root view controller yet, so the shell
+// presents the picker from its own window.
+static UIViewController *ShellRootViewController(void)
 {
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if ([scene isKindOfClass:[UIWindowScene class]]) {
-            for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-                if (window.rootViewController) return window.rootViewController;
+    if (!gShellWindow) {
+        UIWindowScene *scene = nil;
+        for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+            if ([s isKindOfClass:[UIWindowScene class]]) {
+                scene = (UIWindowScene *)s;
+                break;
             }
         }
+        gShellWindow = scene ? [[UIWindow alloc] initWithWindowScene:scene]
+                             : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        UIViewController *root = [[UIViewController alloc] init];
+        root.view.backgroundColor = UIColor.blackColor;
+        UILabel *label = [[UILabel alloc] initWithFrame:root.view.bounds];
+        label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        label.textAlignment = NSTextAlignmentCenter;
+        label.textColor = UIColor.whiteColor;
+        label.numberOfLines = 0;
+        label.text = @"게임 폴더를 선택해줘\n(data.xp3가 있는 폴더)";
+        [root.view addSubview:label];
+        gShellWindow.rootViewController = root;
+        gShellWindow.windowLevel = UIWindowLevelAlert - 1;
     }
-    return UIApplication.sharedApplication.keyWindow.rootViewController;
+    [gShellWindow makeKeyAndVisible];
+    return gShellWindow.rootViewController;
+}
+
+static void HideShellWindow(void)
+{
+    gShellWindow.hidden = YES;
+    gShellWindow = nil;
 }
 
 static BOOL IsGameFolder(NSURL *url)
@@ -295,8 +323,8 @@ static NSURL *PickGameFolder(void)
                 initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
         picker.delegate = delegate;
         picker.allowsMultipleSelection = NO;
-        UIViewController *root = RootViewController();
-        if (!root) { ShellLog(@"no root view controller for picker"); return nil; }
+        UIViewController *root = ShellRootViewController();
+        ShellLog(@"presenting folder picker");
         [root presentViewController:picker animated:YES completion:nil];
         while (!delegate.done) {
             [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
@@ -317,6 +345,7 @@ static NSURL *PickGameFolder(void)
                 ShellLog([NSString stringWithFormat:@"bookmark save failed: %@", error]);
             }
             (void)scoped;
+            HideShellWindow();
             return url;
         }
         if (scoped) [url stopAccessingSecurityScopedResource];
@@ -379,6 +408,7 @@ extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
         [[NSFileManager defaultManager] createDirectoryAtPath:gDataPath
                                   withIntermediateDirectories:YES attributes:nil error:nil];
         gProjectPath = [gDataPath stringByAppendingPathComponent:@"project"];
+        ShellLog(@"shell prepare start");
 
         gGameFolder = ResolveGameFolder();
         if (!gGameFolder) { ShellLog(@"no game folder"); return 1; }

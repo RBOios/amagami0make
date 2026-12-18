@@ -89,6 +89,17 @@ def main() -> None:
     cmake.write_text(text, encoding="utf-8")
     print("patched bundle identity")
 
+    # 5. File sharing so shell.log is visible in the Files app.
+    plist = engine / "src/config/iOSBundleInfo.plist.in"
+    replace_once(
+        plist,
+        "\t<key>UIRequiresFullScreen</key>",
+        "\t<key>UIFileSharingEnabled</key>\n\t<true/>\n"
+        "\t<key>LSSupportsOpeningDocumentsInPlace</key>\n\t<true/>\n"
+        "\t<key>UIRequiresFullScreen</key>",
+        "Info.plist file sharing",
+    )
+
     print("all engine patches applied")
 
 
