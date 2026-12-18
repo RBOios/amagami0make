@@ -247,6 +247,7 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
     startup = ReplaceOnce(startup, @"Scripts.execStorage(\"system/Initialize.tjs\");",
                           @"try { Font.addFont(System.exePath + \"font.ttf\"); }\n"
                           "catch (e) { Debug.message(\"[amagami] Font.addFont failed: \" + e.message); }\n"
+                          "Storages.addAutoPath(System.exePath + \"data.xp3>\");\n"
                           "Scripts.execStorage(\"system/Initialize.tjs\");",
                           @"startup font");
     if (!startup) return NO;
