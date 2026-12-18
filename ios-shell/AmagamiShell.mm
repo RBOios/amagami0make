@@ -310,10 +310,22 @@ static BOOL IsGameFolder(NSURL *url)
 {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
-    UIImageView *bg = [[UIImageView alloc] initWithImage:
-        [UIImage imageNamed:@"LauncherBackground"]];
-    bg.contentMode = UIViewContentModeScaleAspectFill;
-    bg.clipsToBounds = YES;
+    UIImage *art = [UIImage imageNamed:@"LauncherBackground"];
+    UIImageView *bgFill = [[UIImageView alloc] initWithImage:art];
+    bgFill.contentMode = UIViewContentModeScaleAspectFill;
+    bgFill.clipsToBounds = YES;
+    bgFill.frame = self.view.bounds;
+    bgFill.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                              UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:bgFill];
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+    blur.frame = self.view.bounds;
+    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                            UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:blur];
+    UIImageView *bg = [[UIImageView alloc] initWithImage:art];
+    bg.contentMode = UIViewContentModeScaleAspectFit;
     bg.frame = self.view.bounds;
     bg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                           UIViewAutoresizingFlexibleHeight;
@@ -372,7 +384,7 @@ static BOOL IsGameFolder(NSURL *url)
 {
     [super viewDidLayoutSubviews];
     CGSize bounds = self.view.bounds.size;
-    CGFloat scale = MAX(bounds.width / 800.0, bounds.height / 600.0);
+    CGFloat scale = MIN(bounds.width / 800.0, bounds.height / 600.0);
     CGSize img = CGSizeMake(800.0 * scale, 600.0 * scale);
     CGPoint origin = CGPointMake((bounds.width - img.width) / 2.0,
                                  (bounds.height - img.height) / 2.0);
@@ -529,6 +541,15 @@ extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
                                   withIntermediateDirectories:YES attributes:nil error:nil];
         gProjectPath = [gDataPath stringByAppendingPathComponent:@"project"];
         InstallCrashHandler();
+        {
+            NSString *docs = NSSearchPathForDirectoriesInDomains(
+                NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            NSString *elog = [docs stringByAppendingPathComponent:@"engine.log"];
+            freopen(elog.UTF8String, "w", stdout);
+            freopen(elog.UTF8String, "a", stderr);
+            setvbuf(stdout, NULL, _IONBF, 0);
+            setvbuf(stderr, NULL, _IONBF, 0);
+        }
         ShellLog(@"shell prepare start");
 
         gGameFolder = ResolveGameFolder();
