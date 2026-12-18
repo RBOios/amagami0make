@@ -297,6 +297,35 @@ def main() -> None:
         "obsolete window properties endif",
     )
 
+
+    # KAGParser was split out of Kirikiri Z into a plugin; KAG 3.26 needs it.
+    # Vendor the official kagparser sources and register the class statically.
+    kag_src = repo / "ios-shell/kagparser"
+    kag_dst = engine / "src/plugins/kagparser"
+    kag_dst.mkdir(parents=True, exist_ok=True)
+    for name in ("KAGParser.cpp", "KAGParser.h", "tjsHashSearch.h"):
+        shutil.copyfile(kag_src / name, kag_dst / name)
+    script_mgn = engine / "external/krkrz/base/ScriptMgnIntf.cpp"
+    replace_once(
+        script_mgn,
+        "REGISTER_OBJECT(VideoOverlay, TVPCreateNativeClass_VideoOverlay());",
+        "REGISTER_OBJECT(VideoOverlay, TVPCreateNativeClass_VideoOverlay());\n"
+        "\textern iTJSDispatch2 * TVPCreateNativeClass_KAGParser();\n"
+        "\tREGISTER_OBJECT(KAGParser, TVPCreateNativeClass_KAGParser());",
+        "KAGParser registration",
+    )
+
+
+    cmake_text = cmake.read_text(encoding="utf-8")
+    if "kagparser/KAGParser.cpp" not in cmake_text:
+        with cmake.open("a", encoding="utf-8") as f:
+            f.write(
+                "\n# KAGParser (static)\n"
+                "target_sources(krkrsdl2 PRIVATE src/plugins/kagparser/KAGParser.cpp)\n"
+                "target_include_directories(krkrsdl2 PRIVATE src/plugins src/plugins/kagparser)\n"
+            )
+        print("patched CMakeLists kagparser sources")
+
     # 6. App icon.
     icon_src = repo / "ios-shell/AppIcon.appiconset"
     icon_dst = (engine / "src/resources/ios/Images.xcassets"
