@@ -407,8 +407,9 @@ static BOOL IsGameFolder(NSURL *url)
     UIImageView *bg = [[UIImageView alloc] initWithImage:art];
     bg.contentMode = UIViewContentModeScaleAspectFit;
     bg.frame = self.view.bounds;
-    bg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-                          UIViewAutoresizingFlexibleHeight;
+    // Frame is set explicitly in viewDidLayoutSubviews (fill mode on
+    // iPhone stretches the artwork horizontally only).
+    bg.autoresizingMask = UIViewAutoresizingNone;
     [self.view addSubview:bg];
     self.bgView = bg;
     self.fillMode = [[NSUserDefaults standardUserDefaults]
@@ -481,7 +482,10 @@ static BOOL IsGameFolder(NSURL *url)
 
 // The yellow button is part of the artwork: 800x450 (16:9) on iPhone,
 // 800x600 (4:3) on iPad. Place the touch target and labels relative to
-// the aspect-fit image rect for the current idiom.
+// the displayed artwork rect for the current idiom. In fill mode on
+// iPhone the artwork keeps its aspect-fit height and stretches
+// horizontally only (non-uniform scale, no cropping); on iPad fill
+// mode keeps the aspect-fill crop.
 - (void)viewDidLayoutSubviews
 {
     [super viewDidLayoutSubviews];
@@ -490,11 +494,23 @@ static BOOL IsGameFolder(NSURL *url)
     CGFloat artW = 800.0;
     CGFloat artH = phone ? 450.0 : 600.0;
     CGSize bounds = self.view.bounds.size;
-    CGFloat scale = self.fillMode ? MAX(bounds.width / artW, bounds.height / artH)
-                                  : MIN(bounds.width / artW, bounds.height / artH);
-    CGSize img = CGSizeMake(artW * scale, artH * scale);
+    CGFloat fitScale = MIN(bounds.width / artW, bounds.height / artH);
+    CGSize img;
+    if (self.fillMode && phone) {
+        img = CGSizeMake(bounds.width, artH * fitScale);
+    } else if (self.fillMode) {
+        CGFloat scale = MAX(bounds.width / artW, bounds.height / artH);
+        img = CGSizeMake(artW * scale, artH * scale);
+    } else {
+        img = CGSizeMake(artW * fitScale, artH * fitScale);
+    }
     CGPoint origin = CGPointMake((bounds.width - img.width) / 2.0,
                                  (bounds.height - img.height) / 2.0);
+    self.bgView.frame = CGRectMake(origin.x, origin.y,
+                                   img.width, img.height);
+    self.bgView.contentMode = (self.fillMode && phone)
+        ? UIViewContentModeScaleToFill
+        : UIViewContentModeScaleAspectFit;
     CGRect yellow = phone
         ? CGRectMake(origin.x + img.width * 0.356,
                      origin.y + img.height * 0.851,
@@ -536,10 +552,9 @@ static BOOL IsGameFolder(NSURL *url)
 
 - (void)applyFillMode
 {
-    self.bgView.contentMode = self.fillMode
-        ? UIViewContentModeScaleAspectFill
-        : UIViewContentModeScaleAspectFit;
+    // Artwork frame/contentMode are resolved in viewDidLayoutSubviews.
     self.blurView.hidden = self.fillMode;
+    [self.view setNeedsLayout];
 }
 
 - (void)setFillMode:(BOOL)fill
