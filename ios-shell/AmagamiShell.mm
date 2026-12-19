@@ -222,7 +222,8 @@ static NSString *MenuItemStubPrefix(void)
     "\tvar children = [];\n"
     "\tvar visible = true;\n"
     "\tvar enabled = true;\n"
-    "\tvar checked = false;\n"
+    "\tvar _checked = false;\n"
+    "\tvar parentItem = void;\n"
     "\tvar group = 0;\n"
     "\tvar radio = false;\n"
     "\tfunction MenuItem(window, caption)\n"
@@ -230,10 +231,330 @@ static NSString *MenuItemStubPrefix(void)
     "\t\tthis.window = window;\n"
     "\t\tthis.caption = caption;\n"
     "\t}\n"
+    "\tproperty checked\n"
+    "\t{\n"
+    "\t\tgetter { return _checked; }\n"
+    "\t\tsetter(x)\n"
+    "\t\t{\n"
+    "\t\t\t_checked = x;\n"
+    "\t\t\tif(x && radio && parentItem !== void)\n"
+    "\t\t\t{\n"
+    "\t\t\t\tvar ch = parentItem.children;\n"
+    "\t\t\t\tfor(var i = 0; i < ch.count; i++)\n"
+    "\t\t\t\t\tif(ch[i] !== this) ch[i]._checked = false;\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t}\n"
     "\tfunction finalize() { children = []; }\n"
-    "\tfunction add(child) { children.add(child); return child; }\n"
+    "\tfunction add(child)\n"
+    "\t{\n"
+    "\t\tchild.parentItem = this;\n"
+    "\t\tchildren.add(child);\n"
+    "\t\treturn child;\n"
+    "\t}\n"
     "\tfunction onClick() {}\n"
-    "}\n\n";
+    "}\n\n"
+    "// iOS overlay: integrated menu (game rclick items + window menu bar).\n"
+    "// Two-finger tap posts a right click; the rightClickHook registered\n"
+    "// in KAGWindow_createMenus routes it here instead of the plain\n"
+    "// rclick menu. The menu tree is read live from the MenuItem objects\n"
+    "// Menus.tjs built (caption/visible/enabled/checked/children), and\n"
+    "// selecting a leaf calls its click() handler, exactly like the\n"
+    "// Windows menu bar. Bookmark submenus (50 slots) page with the\n"
+    "// footer buttons.\n"
+    "class AmagamiMenuLayer extends Layer\n"
+    "{\n"
+    "\tvar win;\n"
+    "\tvar stack = [];\n"
+    "\tvar items = [];\n"
+    "\tvar title = \"\";\n"
+    "\tvar scroll = 0;\n"
+    "\tvar panelX = 140;\n"
+    "\tvar panelY = 24;\n"
+    "\tvar panelW = 520;\n"
+    "\tvar panelH = 552;\n"
+    "\tvar rowH = 40;\n"
+    "\tvar headH = 46;\n"
+    "\tvar footH = 46;\n"
+    "\n"
+    "\tfunction AmagamiMenuLayer(win)\n"
+    "\t{\n"
+    "\t\tsuper.Layer(win, win.primaryLayer);\n"
+    "\t\tthis.win = win;\n"
+    "\t\tname = \"amagami menu\";\n"
+    "\t\tsetImageSize(800, 600);\n"
+    "\t\tsetSizeToImageSize();\n"
+    "\t\tsetPos(0, 0);\n"
+    "\t\tabsolute = 3000000;\n"
+    "\t\thitType = htMask;\n"
+    "\t\thitThreshold = 0;\n"
+    "\t\tfocusable = false;\n"
+    "\t\tfont.face = \"Pyeojin Gothic\";\n"
+    "\t\tfont.height = 24;\n"
+    "\t\tfont.bold = false;\n"
+    "\t\tvisible = false;\n"
+    "\t}\n"
+    "\n"
+    "\tfunction finalize()\n"
+    "\t{\n"
+    "\t\tsuper.finalize(...);\n"
+    "\t}\n"
+    "\n"
+    "\tfunction pageRows()\n"
+    "\t{\n"
+    "\t\treturn int((panelH - headH - footH) / rowH);\n"
+    "\t}\n"
+    "\n"
+    "\tfunction open()\n"
+    "\t{\n"
+    "\t\twin.setBookMarkMenuCaptions();\n"
+    "\t\twin.setMenuAccessibleAll();\n"
+    "\t\tstack = [];\n"
+    "\t\tshowItems(\"메뉴\", global.__amagamiRootItems(win));\n"
+    "\t\tvisible = true;\n"
+    "\t}\n"
+    "\n"
+    "\tfunction closeMenu()\n"
+    "\t{\n"
+    "\t\tvisible = false;\n"
+    "\t\tstack = [];\n"
+    "\t\titems = [];\n"
+    "\t}\n"
+    "\n"
+    "\tfunction showItems(t, list)\n"
+    "\t{\n"
+    "\t\ttitle = t;\n"
+    "\t\titems = list;\n"
+    "\t\tscroll = 0;\n"
+    "\t\tdraw();\n"
+    "\t}\n"
+    "\n"
+    "\tfunction draw()\n"
+    "\t{\n"
+    "\t\tfillRect(0, 0, 800, 600, 0x99000000);\n"
+    "\t\tfillRect(panelX, panelY, panelW, panelH, 0xf21c1c22);\n"
+    "\t\tfillRect(panelX, panelY, panelW, headH, 0xff2e2e3a);\n"
+    "\t\tdrawText(panelX + 20, panelY + 10, title, 0xffffff, 255, true);\n"
+    "\t\tvar rows = pageRows();\n"
+    "\t\tfor(var i = 0; i < rows; i++)\n"
+    "\t\t{\n"
+    "\t\t\tvar idx = scroll + i;\n"
+    "\t\t\tif(idx >= items.count) break;\n"
+    "\t\t\tvar it = items[idx];\n"
+    "\t\t\tvar y = panelY + headH + i * rowH;\n"
+    "\t\t\tif(it.header)\n"
+    "\t\t\t{\n"
+    "\t\t\t\tfillRect(panelX, y, panelW, rowH, 0xff333344);\n"
+    "\t\t\t\tdrawText(panelX + 16, y + 8, it.caption,\n"
+    "\t\t\t\t\t0xffd76a, 255, true);\n"
+    "\t\t\t}\n"
+    "\t\t\telse if(it.caption == \"-\")\n"
+    "\t\t\t{\n"
+    "\t\t\t\tfillRect(panelX + 16, y + rowH / 2 - 1,\n"
+    "\t\t\t\t\tpanelW - 32, 2, 0xff555566);\n"
+    "\t\t\t}\n"
+    "\t\t\telse\n"
+    "\t\t\t{\n"
+    "\t\t\t\tif(i % 2 == 0)\n"
+    "\t\t\t\t\tfillRect(panelX, y, panelW, rowH, 0xff23232c);\n"
+    "\t\t\t\tvar col = it.enabled ? 0xffffff : 0x777788;\n"
+    "\t\t\t\tvar cap = (it.checked ? \"* \" : \"   \") + it.caption +\n"
+    "\t\t\t\t\t(it.hasChildren ? \"  >\" : \"\");\n"
+    "\t\t\t\tdrawText(panelX + 20, y + 8, cap, col, 255, true);\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t\tvar fy = panelY + panelH - footH;\n"
+    "\t\tfillRect(panelX, fy, panelW, footH, 0xff2e2e3a);\n"
+    "\t\tif(stack.count > 0)\n"
+    "\t\t\tdrawText(panelX + 20, fy + 10, \"< 뒤로\",\n"
+    "\t\t\t\t0xffffff, 255, true);\n"
+    "\t\tif(items.count > rows)\n"
+    "\t\t{\n"
+    "\t\t\tvar last = scroll + rows;\n"
+    "\t\t\tif(last > items.count) last = items.count;\n"
+    "\t\t\tdrawText(panelX + 150, fy + 10,\n"
+    "\t\t\t\t(scroll + 1) + \"-\" + last + \" / \" +\n"
+    "\t\t\t\titems.count + \"    ^  v\",\n"
+    "\t\t\t\t0xccccdd, 255, true);\n"
+    "\t\t}\n"
+    "\t\tdrawText(panelX + panelW - 70, fy + 10, \"닫기\",\n"
+    "\t\t\t0xffffff, 255, true);\n"
+    "\t}\n"
+    "\n"
+    "\tfunction scrollUp()\n"
+    "\t{\n"
+    "\t\tscroll -= pageRows();\n"
+    "\t\tif(scroll < 0) scroll = 0;\n"
+    "\t\tdraw();\n"
+    "\t}\n"
+    "\n"
+    "\tfunction scrollDown()\n"
+    "\t{\n"
+    "\t\tvar m = items.count - pageRows();\n"
+    "\t\tif(m < 0) m = 0;\n"
+    "\t\tscroll += pageRows();\n"
+    "\t\tif(scroll > m) scroll = m;\n"
+    "\t\tdraw();\n"
+    "\t}\n"
+    "\n"
+    "\tfunction onMouseWheel(shift, delta, x, y)\n"
+    "\t{\n"
+    "\t\tif(delta > 0) scrollUp(); else scrollDown();\n"
+    "\t}\n"
+    "\n"
+    "\tfunction onMouseDown(x, y, button, shift)\n"
+    "\t{\n"
+    "\t\tif(button == mbRight)\n"
+    "\t\t{\n"
+    "\t\t\tcloseMenu();\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tif(button != mbLeft) return;\n"
+    "\t\tif(x < panelX || x >= panelX + panelW ||\n"
+    "\t\t\ty < panelY || y >= panelY + panelH)\n"
+    "\t\t{\n"
+    "\t\t\tcloseMenu();\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tvar fy = panelY + panelH - footH;\n"
+    "\t\tif(y >= fy)\n"
+    "\t\t{\n"
+    "\t\t\tif(x >= panelX + panelW - 100)\n"
+    "\t\t\t\tcloseMenu();\n"
+    "\t\t\telse if(x < panelX + 120 && stack.count > 0)\n"
+    "\t\t\t{\n"
+    "\t\t\t\tvar prev = stack[stack.count - 1];\n"
+    "\t\t\t\tstack.erase(stack.count - 1);\n"
+    "\t\t\t\ttitle = prev.title;\n"
+    "\t\t\t\titems = prev.items;\n"
+    "\t\t\t\tscroll = prev.scroll;\n"
+    "\t\t\t\tdraw();\n"
+    "\t\t\t}\n"
+    "\t\t\telse if(x < panelX + panelW / 2)\n"
+    "\t\t\t\tscrollUp();\n"
+    "\t\t\telse\n"
+    "\t\t\t\tscrollDown();\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tif(y < panelY + headH) return;\n"
+    "\t\tvar idx = scroll + int((y - panelY - headH) / rowH);\n"
+    "\t\tif(idx < 0 || idx >= items.count) return;\n"
+    "\t\tvar it = items[idx];\n"
+    "\t\tif(it.header || it.caption == \"-\" || !it.enabled) return;\n"
+    "\t\tif(it.hasChildren)\n"
+    "\t\t{\n"
+    "\t\t\tstack.add(%[title: title, items: items, scroll: scroll]);\n"
+    "\t\t\tshowItems(it.caption,\n"
+    "\t\t\t\tglobal.__amagamiChildItems(it.item));\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tcloseMenu();\n"
+    "\t\tif(it.action == \"rclick\")\n"
+    "\t\t{\n"
+    "\t\t\t// Open the game's own right-click menu; bypass this\n"
+    "\t\t\t// hook once so onPrimaryRightClick runs normally.\n"
+    "\t\t\tglobal.__amagamiBypassMenu = true;\n"
+    "\t\t\twin.onPrimaryRightClick();\n"
+    "\t\t}\n"
+    "\t\telse if(it.item !== void)\n"
+    "\t\t{\n"
+    "\t\t\tit.item.click();\n"
+    "\t\t}\n"
+    "\t}\n"
+    "}\n"
+    "\n"
+    "function __amagamiCleanCaption(c)\n"
+    "{\n"
+    "\tvar s = string c;\n"
+    "\tvar p = s.indexOf(\"(&\");\n"
+    "\tif(p != -1) s = s.substring(0, p);\n"
+    "\tp = s.indexOf(\"\\t\");\n"
+    "\tif(p != -1) s = s.substring(0, p);\n"
+    "\tvar out = \"\";\n"
+    "\tfor(var i = 0; i < s.length; i++)\n"
+    "\t{\n"
+    "\t\tif(s[i] != \"&\") out += s[i];\n"
+    "\t}\n"
+    "\treturn out;\n"
+    "}\n"
+    "\n"
+    "function __amagamiWrap(item)\n"
+    "{\n"
+    "\tvar has = false;\n"
+    "\tif(typeof item.children != \"undefined\")\n"
+    "\t{\n"
+    "\t\tfor(var i = 0; i < item.children.count; i++)\n"
+    "\t\t\tif(item.children[i].visible) has = true;\n"
+    "\t}\n"
+    "\treturn %[\n"
+    "\t\tcaption: __amagamiCleanCaption(item.caption),\n"
+    "\t\titem: item,\n"
+    "\t\tenabled: typeof item.enabled == \"undefined\" || item.enabled,\n"
+    "\t\tchecked: typeof item.checked != \"undefined\" && item.checked,\n"
+    "\t\thasChildren: has,\n"
+    "\t\theader: false,\n"
+    "\t\taction: \"\"\n"
+    "\t];\n"
+    "}\n"
+    "\n"
+    "function __amagamiChildItems(item)\n"
+    "{\n"
+    "\tvar list = [];\n"
+    "\tfor(var i = 0; i < item.children.count; i++)\n"
+    "\t\tif(item.children[i].visible)\n"
+    "\t\t\tlist.add(__amagamiWrap(item.children[i]));\n"
+    "\treturn list;\n"
+    "}\n"
+    "\n"
+    "function __amagamiHeader(caption)\n"
+    "{\n"
+    "\treturn %[caption: caption, item: void, enabled: false,\n"
+    "\t\tchecked: false, hasChildren: false, header: true,\n"
+    "\t\taction: \"\"];\n"
+    "}\n"
+    "\n"
+    "function __amagamiRootItems(win)\n"
+    "{\n"
+    "\tvar list = [];\n"
+    "\tlist.add(__amagamiHeader(\"게임 메뉴\"));\n"
+    "\tlist.add(%[caption: \"우클릭 메뉴 표시\", item: void,\n"
+    "\t\tenabled: true, checked: false, hasChildren: false,\n"
+    "\t\theader: false, action: \"rclick\"]);\n"
+    "\tif(typeof win.showHistoryMenuItem != \"undefined\" &&\n"
+    "\t\twin.showHistoryMenuItem.visible)\n"
+    "\t\tlist.add(__amagamiWrap(win.showHistoryMenuItem));\n"
+    "\tif(typeof win.exitMenuItem != \"undefined\" &&\n"
+    "\t\twin.exitMenuItem.visible)\n"
+    "\t\tlist.add(__amagamiWrap(win.exitMenuItem));\n"
+    "\tlist.add(__amagamiHeader(\"시스템 메뉴\"));\n"
+    "\tfor(var i = 0; i < win.menu.children.count; i++)\n"
+    "\t\tif(win.menu.children[i].visible)\n"
+    "\t\t\tlist.add(__amagamiWrap(win.menu.children[i]));\n"
+    "\treturn list;\n"
+    "}\n"
+    "\n"
+    "function __amagamiToggleMenu(win)\n"
+    "{\n"
+    "\tif(typeof global.__amagamiBypassMenu != \"undefined\" &&\n"
+    "\t\tglobal.__amagamiBypassMenu)\n"
+    "\t{\n"
+    "\t\tglobal.__amagamiBypassMenu = false;\n"
+    "\t\treturn false;\n"
+    "\t}\n"
+    "\tif(typeof global.__amagamiMenuLayer == \"undefined\" ||\n"
+    "\t\tglobal.__amagamiMenuLayer === void)\n"
+    "\t\tglobal.__amagamiMenuLayer = new AmagamiMenuLayer(win);\n"
+    "\tvar layer = global.__amagamiMenuLayer;\n"
+    "\tif(layer.visible)\n"
+    "\t\tlayer.closeMenu();\n"
+    "\telse\n"
+    "\t{\n"
+    "\t\tDebug.message(\"[amagami] integrated menu open\");\n"
+    "\t\tlayer.open();\n"
+    "\t}\n"
+    "\treturn true;\n"
+    "}\n"
+    "\n";
 }
 
 static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
@@ -285,7 +606,9 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
     NSString *menus = ExtractXP3Script(xp3, @"system/Menus.tjs");
     if (!menus) { ShellLog(@"Menus.tjs extract failed"); return NO; }
     menus = ReplaceOnce(menus, @"menu.add(this.systemMenu",
-                        @"this.menu = new MenuItem(this, \"\");\n\tmenu.add(this.systemMenu",
+                        @"this.menu = new MenuItem(this, \"\");\n"
+                        "\tthis.rightClickHook.add(function() { return global.__amagamiToggleMenu(this); } incontextof this);\n"
+                        "\tmenu.add(this.systemMenu",
                         @"menus root");
     if (!menus) return NO;
     menus = [MenuItemStubPrefix() stringByAppendingString:menus];
@@ -374,6 +697,8 @@ static BOOL IsGameFolder(NSURL *url)
 @property (nonatomic, assign) BOOL pendingPick;
 @property (nonatomic, assign) BOOL transitioning;
 @property (nonatomic, assign) BOOL revealed;
+@property (nonatomic, assign) BOOL appeared;
+@property (nonatomic, assign) BOOL forceReady;
 @end
 
 @implementation AmagamiLauncherViewController
@@ -396,6 +721,11 @@ static BOOL IsGameFolder(NSURL *url)
 - (void)setInputReady:(BOOL)ready
 {
     if (ready && self.inputReady) return;
+    // Build #47 log: input was enabled before viewDidAppear, while
+    // the launch screen was still rotating/fading, so the first tap
+    // on the start button was swallowed. Only enable input once the
+    // launcher has actually appeared (failsafe excepted).
+    if (ready && !self.appeared && !self.forceReady) return;
     // Must assign the ivar directly: self.inputReady = ready here would
     // re-enter this setter forever (stack overflow in viewDidLoad,
     // which calls setInputReady:NO before finishing).
@@ -446,7 +776,20 @@ static BOOL IsGameFolder(NSURL *url)
     CGSize now = self.view.bounds.size;
     ShellLog([NSString stringWithFormat:
         @"launcher appeared %.0fx%.0f", now.width, now.height]);
-    if (now.width > now.height) return;
+    self.appeared = YES;
+    if (now.width > now.height) {
+        // Let the launch-screen fade/rotation settle before
+        // revealing and enabling input, so the first tap lands.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                     (int64_t)(0.3 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (!self.transitioning &&
+                self.view.bounds.size.width >
+                    self.view.bounds.size.height)
+                [self setInputReady:YES];
+        });
+        return;
+    }
     // Still portrait: ask the scene to rotate to landscape now,
     // while the launcher is still hidden behind black.
     [self setNeedsUpdateOfSupportedInterfaceOrientations];
@@ -558,7 +901,8 @@ static BOOL IsGameFolder(NSURL *url)
                                  (int64_t)(1.2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         CGSize now = self.view.bounds.size;
-        if (!self.transitioning && now.width > now.height)
+        if (self.appeared && !self.transitioning &&
+            now.width > now.height)
             [self setInputReady:YES];
     });
     // Failsafe: never leave a black, input-locked launcher.
@@ -568,6 +912,7 @@ static BOOL IsGameFolder(NSURL *url)
         if (!self.inputReady) {
             ShellLog(@"launcher input ready (failsafe)");
             self.transitioning = NO;
+            self.forceReady = YES;
             [self setInputReady:YES];
         }
     });
@@ -653,7 +998,7 @@ static BOOL IsGameFolder(NSURL *url)
         // already landscape, but transitioning blocks this path;
         // the transition completion enables input instead.
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!self.transitioning &&
+            if (self.appeared && !self.transitioning &&
                 self.view.bounds.size.width >
                     self.view.bounds.size.height)
                 [self setInputReady:YES];
