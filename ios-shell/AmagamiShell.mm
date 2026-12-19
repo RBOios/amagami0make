@@ -371,6 +371,9 @@ static BOOL IsGameFolder(NSURL *url)
 @property (nonatomic, strong) UIImageView *bgView;
 @property (nonatomic, strong) UIVisualEffectView *blurView;
 @property (nonatomic, assign) BOOL fillMode;
+@property (nonatomic, assign) BOOL inputReady;
+@property (nonatomic, assign) BOOL pendingStart;
+@property (nonatomic, assign) BOOL pendingPick;
 @end
 
 @implementation AmagamiLauncherViewController
@@ -378,6 +381,33 @@ static BOOL IsGameFolder(NSURL *url)
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations
 {
     return UIInterfaceOrientationMaskLandscape;
+}
+
+- (void)setInputReady:(BOOL)ready
+{
+    if (ready && self.inputReady) return;
+    self.inputReady = ready;
+    self.startButton.enabled = ready;
+    self.pickButton.enabled = ready;
+    self.sizeButton.enabled = ready;
+    if (ready) {
+        ShellLog(@"launcher input ready");
+        if (self.pendingStart) { self.pendingStart = NO; [self startGame]; }
+        else if (self.pendingPick) { self.pendingPick = NO; [self pickFolder]; }
+    }
+}
+
+- (void)viewWillTransitionToSize:(CGSize)size
+       withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator
+{
+    [super viewWillTransitionToSize:size
+          withTransitionCoordinator:coordinator];
+    [self setInputReady:NO];
+    __unsafe_unretained typeof(self) weakSelf = self;
+    [coordinator animateAlongsideTransition:nil
+                                 completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+        [weakSelf setInputReady:YES];
+    }];
 }
 
 - (void)viewDidLoad
@@ -416,6 +446,7 @@ static BOOL IsGameFolder(NSURL *url)
     [self.pickButton setTitle:@"게임 폴더 선택" forState:UIControlStateNormal];
     [self.pickButton setTitleColor:UIColor.blackColor
                           forState:UIControlStateNormal];
+    [self.pickButton setTitleColor:UIColor.blackColor forState:UIControlStateDisabled];
     self.pickButton.titleLabel.font =
         [UIFont boldSystemFontOfSize:22];
     [self.pickButton addTarget:self action:@selector(pickFolder)
@@ -439,6 +470,7 @@ static BOOL IsGameFolder(NSURL *url)
     [self.startButton setTitle:@"게임 시작 ▶" forState:UIControlStateNormal];
     [self.startButton setTitleColor:UIColor.whiteColor
                            forState:UIControlStateNormal];
+    [self.startButton setTitleColor:UIColor.whiteColor forState:UIControlStateDisabled];
     self.startButton.titleLabel.font =
         [UIFont boldSystemFontOfSize:21];
     self.startButton.backgroundColor =
@@ -453,6 +485,7 @@ static BOOL IsGameFolder(NSURL *url)
     [self.sizeButton setTitle:@"창 크기" forState:UIControlStateNormal];
     [self.sizeButton setTitleColor:UIColor.whiteColor
                           forState:UIControlStateNormal];
+    [self.sizeButton setTitleColor:UIColor.whiteColor forState:UIControlStateDisabled];
     self.sizeButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
     self.sizeButton.backgroundColor =
         [UIColor.blackColor colorWithAlphaComponent:0.6];
@@ -462,6 +495,17 @@ static BOOL IsGameFolder(NSURL *url)
     [self.view addSubview:self.sizeButton];
 
     [self refreshFolderUI];
+    // The app may launch portrait and rotate to landscape; taps during
+    // that animation are swallowed by the transition (first tap only
+    // flickers). Keep buttons disabled until the view is landscape,
+    // with a timer fallback so input can never stay locked.
+    [self setInputReady:NO];
+    __unsafe_unretained typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf setInputReady:YES];
+    });
     ShellLog(@"launcher viewDidLoad done");
 }
 
@@ -553,6 +597,16 @@ static BOOL IsGameFolder(NSURL *url)
     CGFloat labelX = CGRectGetMidX(yellow) - labelW / 2.0;
     labelX = MAX(margin, MIN(labelX, bounds.width - margin - labelW));
     self.folderLabel.frame = CGRectMake(labelX, labelY, labelW, 26.0);
+    if (bounds.width > bounds.height && !self.inputReady) {
+        // Enable on the next runloop tick, after this layout pass and
+        // any rotation animation frame have settled.
+        __unsafe_unretained typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (weakSelf.view.bounds.size.width >
+                weakSelf.view.bounds.size.height)
+                [weakSelf setInputReady:YES];
+        });
+    }
 }
 
 - (void)applyFillMode
@@ -605,6 +659,7 @@ static BOOL IsGameFolder(NSURL *url)
 
 - (void)pickFolder
 {
+    if (!self.inputReady) { self.pendingPick = YES; return; }
     if (self.presentedViewController) return;
     UIDocumentPickerViewController *picker =
         [[UIDocumentPickerViewController alloc]
@@ -645,6 +700,7 @@ static BOOL IsGameFolder(NSURL *url)
 
 - (void)startGame
 {
+    if (!self.inputReady) { self.pendingStart = YES; return; }
     if (self.folderURL) {
         self.started = YES;
     } else {
@@ -771,6 +827,10 @@ extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
             return 1;
         }
         setenv("AMAGAMI_PROJECT_PATH", gProjectPath.UTF8String, 1);
+        BOOL fill = [[NSUserDefaults standardUserDefaults]
+            boolForKey:@"AmagamiLauncherFillMode"];
+        setenv("AMAGAMI_FILL_MODE", fill ? "1" : "0", 1);
+        ShellLog(fill ? @"fill mode on" : @"fill mode off");
 
         // argv: [0]=exe, project folder, -datapath=<sandbox>, -debugwin=no
         static std::vector<std::string> storage;
