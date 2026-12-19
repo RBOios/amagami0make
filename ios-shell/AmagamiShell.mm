@@ -276,6 +276,9 @@ static NSString *MenuItemStubPrefix(void)
     "\tvar rowH = 40;\n"
     "\tvar headH = 46;\n"
     "\tvar footH = 46;\n"
+    "\tvar refreshTimer;\n"
+    "\tvar confirmItem;\n"
+    "\tvar confirmStore = false;\n"
     "\n"
     "\tfunction AmagamiMenuLayer(win)\n"
     "\t{\n"
@@ -293,6 +296,12 @@ static NSString *MenuItemStubPrefix(void)
     "\t\tfont.height = 24;\n"
     "\t\tfont.bold = false;\n"
     "\t\tvisible = false;\n"
+    "\t\t// Opened during voice/text (conductor running, inStable\n"
+    "\t\t// false) most items start disabled; refresh while visible\n"
+    "\t\t// so they enable once the click wait is reached.\n"
+    "\t\trefreshTimer = new Timer(function() { refreshItems(); } incontextof this, \"\");\n"
+    "\t\trefreshTimer.interval = 500;\n"
+    "\t\trefreshTimer.enabled = false;\n"
     "\t}\n"
     "\n"
     "\tfunction finalize()\n"
@@ -310,13 +319,34 @@ static NSString *MenuItemStubPrefix(void)
     "\t\twin.setBookMarkMenuCaptions();\n"
     "\t\twin.setMenuAccessibleAll();\n"
     "\t\tstack = [];\n"
+    "\t\tconfirmItem = void;\n"
     "\t\tshowItems(\"메뉴\", global.__amagamiRootItems(win));\n"
     "\t\tvisible = true;\n"
+    "\t\trefreshTimer.enabled = true;\n"
+    "\t}\n"
+    "\n"
+    "\tfunction refreshItems()\n"
+    "\t{\n"
+    "\t\tif(!visible) return;\n"
+    "\t\twin.setBookMarkMenuCaptions();\n"
+    "\t\tfor(var i = 0; i < items.count; i++)\n"
+    "\t\t{\n"
+    "\t\t\tvar it = items[i];\n"
+    "\t\t\tif(it.item !== void && !it.header)\n"
+    "\t\t\t{\n"
+    "\t\t\t\tit.caption = global.__amagamiCleanCaption(it.item.caption);\n"
+    "\t\t\t\tit.enabled = typeof it.item.enabled == \"undefined\" || it.item.enabled;\n"
+    "\t\t\t\tit.checked = typeof it.item.checked != \"undefined\" && it.item.checked;\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t\tdraw();\n"
     "\t}\n"
     "\n"
     "\tfunction closeMenu()\n"
     "\t{\n"
     "\t\tvisible = false;\n"
+    "\t\trefreshTimer.enabled = false;\n"
+    "\t\tconfirmItem = void;\n"
     "\t\tstack = [];\n"
     "\t\titems = [];\n"
     "\t}\n"
@@ -448,6 +478,54 @@ static NSString *MenuItemStubPrefix(void)
     "\t\t\t\tglobal.__amagamiChildItems(it.item));\n"
     "\t\t\treturn;\n"
     "\t\t}\n"
+    "\t\tif(it.action == \"confirmYes\")\n"
+    "\t\t{\n"
+    "\t\t\tvar bm = confirmItem;\n"
+    "\t\t\tvar store = confirmStore;\n"
+    "\t\t\tcloseMenu();\n"
+    "\t\t\t// Direct save/load: the original handlers ask via\n"
+    "\t\t\t// myaskYesNo, a separate modal Window that does not\n"
+    "\t\t\t// present usable on iOS, so saving silently failed.\n"
+    "\t\t\tvar ok = store ? win.saveBookMark(bm.bmNum)\n"
+    "\t\t\t\t: win.loadBookMark(bm.bmNum);\n"
+    "\t\t\tDebug.message(\"[amagami] bookmark \" +\n"
+    "\t\t\t\t(store ? \"save \" : \"load \") + bm.bmNum +\n"
+    "\t\t\t\t\" -> \" + ok);\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tif(it.action == \"confirmNo\")\n"
+    "\t\t{\n"
+    "\t\t\tconfirmItem = void;\n"
+    "\t\t\tvar prev2 = stack[stack.count - 1];\n"
+    "\t\t\tstack.erase(stack.count - 1);\n"
+    "\t\t\ttitle = prev2.title;\n"
+    "\t\t\titems = prev2.items;\n"
+    "\t\t\tscroll = prev2.scroll;\n"
+    "\t\t\tdraw();\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tif(it.item !== void &&\n"
+    "\t\t\ttypeof it.item.bmNum != \"undefined\")\n"
+    "\t\t{\n"
+    "\t\t\tconfirmItem = it.item;\n"
+    "\t\t\tconfirmStore = typeof win.storeMenu != \"undefined\" &&\n"
+    "\t\t\t\tit.item.parentItem === win.storeMenu;\n"
+    "\t\t\tstack.add(%[title: title, items: items, scroll: scroll]);\n"
+    "\t\t\tshowItems((confirmStore ? \"저장\" : \"불러오기\") +\n"
+    "\t\t\t\t\" 확인\", [\n"
+    "\t\t\t\t%[caption: \"북마크 \" + (it.item.bmNum + 1) +\n"
+    "\t\t\t\t\t(confirmStore ? \"에 저장할까?\" : \"을 불러올까?\"),\n"
+    "\t\t\t\t\titem: void, enabled: false, checked: false,\n"
+    "\t\t\t\t\thasChildren: false, header: true, action: \"\"],\n"
+    "\t\t\t\t%[caption: \"예\", item: void, enabled: true,\n"
+    "\t\t\t\t\tchecked: false, hasChildren: false,\n"
+    "\t\t\t\t\theader: false, action: \"confirmYes\"],\n"
+    "\t\t\t\t%[caption: \"아니오\", item: void, enabled: true,\n"
+    "\t\t\t\t\tchecked: false, hasChildren: false,\n"
+    "\t\t\t\t\theader: false, action: \"confirmNo\"]\n"
+    "\t\t\t]);\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
     "\t\tcloseMenu();\n"
     "\t\tif(it.action == \"rclick\")\n"
     "\t\t{\n"
@@ -549,7 +627,7 @@ static NSString *MenuItemStubPrefix(void)
     "\t\tlayer.closeMenu();\n"
     "\telse\n"
     "\t{\n"
-    "\t\tDebug.message(\"[amagami] integrated menu open\");\n"
+    "\t\tDebug.message(\"[amagami] integrated menu open inStable=\" + win.inStable);\n"
     "\t\tlayer.open();\n"
     "\t}\n"
     "\treturn true;\n"
@@ -597,7 +675,11 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
                          @"config menu.visible");
     if (!config) return NO;
     config = ReplaceOnce(config, @";saveDataLocation = \"amgm_TG_save\";",
-                         @";saveDataLocation = System.dataPath + \"amgm_TG_save\";",
+                         // System.dataPath is "file://./var/.../Amagami0make"
+                         // with NO trailing slash, so the slash must be
+                         // explicit or saves land in a nonexistent
+                         // "Amagami0makeamgm_TG_save" folder.
+                         @";saveDataLocation = System.dataPath + \"/amgm_TG_save\";",
                          @"config saveDataLocation");
     if (!config) return NO;
     if (!WriteScript([projectPath stringByAppendingPathComponent:@"system/Config.tjs"], config))
@@ -664,6 +746,34 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
         "\t\tif(!parent.selProcessLock && onleave !== void) Scripts.eval(onleave);",
         @"messagelayer two-tap disarm");
     if (!messageLayer) { ShellLog(@"two-tap overlay skipped"); goto overlayDone; }
+    {
+        // Right click (two-finger tap) on the message window itself
+        // never reached onPrimaryRightClick: MessageLayer.onMouseDown
+        // has no mbRight branch, unlike BaseLayer/CharacterLayer.
+        // Tapping the lower half during voice/text therefore did
+        // nothing. Route it like the other layers.
+        NSString *patched = ReplaceOnce(messageLayer,
+            @"\tfunction onMouseDown(x, y, button)\n"
+            "\t{\n"
+            "\t\tlastMouseDownX = x;\n"
+            "\t\tlastMouseDownY = y;\n"
+            "\n"
+            "\t\tinternalOnMouseDown(x - imageLeft, y - imageTop, button);",
+            @"\tfunction onMouseDown(x, y, button)\n"
+            "\t{\n"
+            "\t\tlastMouseDownX = x;\n"
+            "\t\tlastMouseDownY = y;\n"
+            "\n"
+            "\t\tif(button == mbRight)\n"
+            "\t\t{\n"
+            "\t\t\twindow.onPrimaryRightClick();\n"
+            "\t\t\treturn;\n"
+            "\t\t}\n"
+            "\t\tinternalOnMouseDown(x - imageLeft, y - imageTop, button);",
+            @"messagelayer right click menu");
+        if (patched) messageLayer = patched;
+        else ShellLog(@"messagelayer right-click overlay skipped");
+    }
     if (!WriteScript([projectPath stringByAppendingPathComponent:@"system/MessageLayer.tjs"], messageLayer))
         return NO;
 
@@ -1154,6 +1264,11 @@ extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
         gDataPath = [support.firstObject stringByAppendingPathComponent:@"Amagami0make"];
         [[NSFileManager defaultManager] createDirectoryAtPath:gDataPath
                                   withIntermediateDirectories:YES attributes:nil error:nil];
+        // Bookmark save folder (Config.tjs saveDataLocation points
+        // here); KAG does not create it before writing.
+        [[NSFileManager defaultManager]
+            createDirectoryAtPath:[gDataPath stringByAppendingPathComponent:@"amgm_TG_save"]
+            withIntermediateDirectories:YES attributes:nil error:nil];
         gProjectPath = [gDataPath stringByAppendingPathComponent:@"project"];
         InstallCrashHandler();
         {
