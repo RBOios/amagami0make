@@ -794,6 +794,33 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
             "\t\tsuper.onMouseDown(...);\n"
             "\t}\n",
             @"mainwindow right click menu");
+        // Exact bookmark position: KAG only calls storeFlags() when a
+        // savable label is passed, so pcflags (and the conductor line
+        // inside it) still points at that label's start when the user
+        // saves mid-scene; loading then replays from the label start
+        // instead of the save point. Refresh the flags at save time
+        // while stable (click wait) so the conductor's current
+        // storage/line and layer state are what gets written.
+        if (patched)
+            patched = ReplaceOnce(patched,
+                @"\tfunction saveBookMark(num, savehist = true)\n"
+                "\t{\n"
+                "\t\t// 栞番号 num に栞を保存する\n"
+                "\t\tif(readOnlyMode) return false;\n"
+                "\t\tif(bookMarkProtectedStates[num]) return false;\n",
+                @"\tfunction saveBookMark(num, savehist = true)\n"
+                "\t{\n"
+                "\t\t// 栞番号 num に栞を保存する\n"
+                "\t\tif(readOnlyMode) return false;\n"
+                "\t\tif(bookMarkProtectedStates[num]) return false;\n"
+                "\t\tif(inStable && !usingExtraConductor)\n"
+                "\t\t{\n"
+                "\t\t\tstoreFlags();\n"
+                "\t\t\tDebug.message(\"[amagami] bookmark storeFlags at \" +\n"
+                "\t\t\t\tmainConductor.curStorage + \" line \" +\n"
+                "\t\t\t\tmainConductor.curLine);\n"
+                "\t\t}\n",
+                @"mainwindow exact bookmark");
         if (patched &&
             WriteScript([projectPath stringByAppendingPathComponent:@"system/MainWindow.tjs"], patched))
             ShellLog(@"mainwindow overlay generated");
