@@ -380,11 +380,6 @@ static BOOL IsGameFolder(NSURL *url)
     return UIInterfaceOrientationMaskLandscape;
 }
 
-- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation
-{
-    return UIInterfaceOrientationLandscapeRight;
-}
-
 - (void)viewDidLoad
 {
     [super viewDidLoad];
@@ -691,48 +686,10 @@ static NSURL *ResolveGameFolder(void)
     gShellWindow.rootViewController = launcher;
     gShellWindow.windowLevel = UIWindowLevelAlert - 1;
     gShellWindow.backgroundColor = UIColor.blackColor;
-    // The scene starts in portrait and rotates to landscape after the
-    // window appears. Showing the launcher during that rotation made
-    // the first tap get eaten by the transition (flicker, then a
-    // second tap was needed). Keep the content hidden on black until
-    // the bounds are landscape and stable, then fade it in so the
-    // first visible tap always lands on the final layout.
-    launcher.view.alpha = 0.0;
-    if (@available(iOS 16.0, *)) {
-        [launcher setNeedsUpdateOfSupportedInterfaceOrientations];
-        if (scene) {
-            UIWindowSceneGeometryPreferencesIOS *prefs =
-                [[UIWindowSceneGeometryPreferencesIOS alloc]
-                    initWithInterfaceOrientations:
-                        UIInterfaceOrientationMaskLandscape];
-            [scene requestGeometryUpdateWithPreferences:prefs
-                                           errorHandler:nil];
-        }
-    }
     [gShellWindow makeKeyAndVisible];
-    CGSize lastSize = CGSizeZero;
-    NSDate *stableSince = nil;
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2.5];
-    while ([deadline timeIntervalSinceNow] > 0) {
-        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
-                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.016]];
-        CGSize size = launcher.view.bounds.size;
-        if (size.width > size.height &&
-            CGSizeEqualToSize(size, lastSize)) {
-            if (!stableSince) stableSince = [NSDate date];
-            if ([stableSince timeIntervalSinceNow] < -0.25) break;
-        } else {
-            stableSince = nil;
-            lastSize = size;
-        }
-    }
     [launcher.view setNeedsLayout];
     [launcher.view layoutIfNeeded];
-    ShellLog([NSString stringWithFormat:@"launcher shown %.0fx%.0f",
-                                         launcher.view.bounds.size.width,
-                                         launcher.view.bounds.size.height]);
-    [UIView animateWithDuration:0.15
-                     animations:^{ launcher.view.alpha = 1.0; }];
+    ShellLog(@"launcher shown");
     while (!launcher.started) {
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
                                  beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
