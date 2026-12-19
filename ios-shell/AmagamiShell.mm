@@ -367,10 +367,8 @@ static BOOL IsGameFolder(NSURL *url)
 @property (nonatomic, strong) UIButton *pickButton;
 @property (nonatomic, strong) UILabel *folderLabel;
 @property (nonatomic, strong) UIButton *startButton;
-@property (nonatomic, strong) UIButton *sizeButton;
 @property (nonatomic, strong) UIImageView *bgView;
 @property (nonatomic, strong) UIVisualEffectView *blurView;
-@property (nonatomic, assign) BOOL fillMode;
 @property (nonatomic, assign) BOOL inputReady;
 @property (nonatomic, assign) BOOL pendingStart;
 @property (nonatomic, assign) BOOL pendingPick;
@@ -392,7 +390,6 @@ static BOOL IsGameFolder(NSURL *url)
     _inputReady = ready;
     self.startButton.enabled = ready;
     self.pickButton.enabled = ready;
-    self.sizeButton.enabled = ready;
     if (ready) {
         ShellLog(@"launcher input ready");
         if (self.pendingStart) { self.pendingStart = NO; [self startGame]; }
@@ -435,14 +432,15 @@ static BOOL IsGameFolder(NSURL *url)
     UIImageView *bg = [[UIImageView alloc] initWithImage:art];
     bg.contentMode = UIViewContentModeScaleAspectFit;
     bg.frame = self.view.bounds;
-    // Frame is set explicitly in viewDidLayoutSubviews (fill mode on
-    // iPhone stretches the artwork horizontally only).
+    // Frame is set explicitly in viewDidLayoutSubviews.
     bg.autoresizingMask = UIViewAutoresizingNone;
     [self.view addSubview:bg];
     self.bgView = bg;
-    self.fillMode = [[NSUserDefaults standardUserDefaults]
-        boolForKey:@"AmagamiLauncherFillMode"];
-    [self applyFillMode];
+    // Window-size/fill option removed: always aspect-fit artwork
+    // over the blurred fill, and drop any saved fill setting.
+    [[NSUserDefaults standardUserDefaults]
+        removeObjectForKey:@"AmagamiLauncherFillMode"];
+    self.blurView.hidden = NO;
     ShellLog(@"launcher viewDidLoad bg done");
 
     self.pickButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -484,18 +482,6 @@ static BOOL IsGameFolder(NSURL *url)
                                 UIControlEventTouchUpInside];
     [self.view addSubview:self.startButton];
 
-    self.sizeButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [self.sizeButton setTitle:@"창 크기" forState:UIControlStateNormal];
-    [self.sizeButton setTitleColor:UIColor.whiteColor
-                          forState:UIControlStateNormal];
-    [self.sizeButton setTitleColor:UIColor.whiteColor forState:UIControlStateDisabled];
-    self.sizeButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
-    self.sizeButton.backgroundColor =
-        [UIColor.blackColor colorWithAlphaComponent:0.6];
-    self.sizeButton.layer.cornerRadius = 10;
-    [self.sizeButton addTarget:self action:@selector(showSizeOptions)
-              forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.sizeButton];
 
     ShellLog(@"launcher viewDidLoad buttons done");
     [self refreshFolderUI];
@@ -526,10 +512,8 @@ static BOOL IsGameFolder(NSURL *url)
 
 // The yellow button is part of the artwork: 800x450 (16:9) on iPhone,
 // 800x600 (4:3) on iPad. Place the touch target and labels relative to
-// the displayed artwork rect for the current idiom. In fill mode on
-// iPhone the artwork keeps its aspect-fit height and stretches
-// horizontally only (non-uniform scale, no cropping); on iPad fill
-// mode keeps the aspect-fill crop.
+// the displayed artwork rect for the current idiom. The artwork is
+// always aspect-fit over the blurred fill (no fill/stretch mode).
 - (void)viewDidLayoutSubviews
 {
     [super viewDidLayoutSubviews];
@@ -537,7 +521,7 @@ static BOOL IsGameFolder(NSURL *url)
     // measuring the folder label then would put a nil font into the
     // attributes dictionary and crash.
     if (!self.pickButton || !self.folderLabel || !self.startButton ||
-        !self.sizeButton || !self.bgView)
+        !self.bgView)
         return;
     BOOL phone = UIDevice.currentDevice.userInterfaceIdiom ==
                  UIUserInterfaceIdiomPhone;
@@ -545,22 +529,12 @@ static BOOL IsGameFolder(NSURL *url)
     CGFloat artH = phone ? 450.0 : 600.0;
     CGSize bounds = self.view.bounds.size;
     CGFloat fitScale = MIN(bounds.width / artW, bounds.height / artH);
-    CGSize img;
-    if (self.fillMode && phone) {
-        img = CGSizeMake(bounds.width, artH * fitScale);
-    } else if (self.fillMode) {
-        CGFloat scale = MAX(bounds.width / artW, bounds.height / artH);
-        img = CGSizeMake(artW * scale, artH * scale);
-    } else {
-        img = CGSizeMake(artW * fitScale, artH * fitScale);
-    }
+    CGSize img = CGSizeMake(artW * fitScale, artH * fitScale);
     CGPoint origin = CGPointMake((bounds.width - img.width) / 2.0,
                                  (bounds.height - img.height) / 2.0);
     self.bgView.frame = CGRectMake(origin.x, origin.y,
                                    img.width, img.height);
-    self.bgView.contentMode = (self.fillMode && phone)
-        ? UIViewContentModeScaleToFill
-        : UIViewContentModeScaleAspectFit;
+    self.bgView.contentMode = UIViewContentModeScaleAspectFit;
     CGRect yellow = phone
         ? CGRectMake(origin.x + img.width * 0.356,
                      origin.y + img.height * 0.851,
@@ -570,8 +544,7 @@ static BOOL IsGameFolder(NSURL *url)
                      origin.y + img.height * 0.763,
                      img.width * 0.287,
                      img.height * 0.077);
-    // Keep the yellow button on screen in fill mode, where the artwork
-    // rect extends past the bounds and would crop it.
+    // Keep the yellow button on screen.
     CGFloat margin = 8.0;
     if (CGRectGetMaxY(yellow) > bounds.height - margin)
         yellow.origin.y = bounds.height - margin - yellow.size.height;
@@ -583,9 +556,6 @@ static BOOL IsGameFolder(NSURL *url)
     self.startButton.frame = CGRectMake(
         CGRectGetMidX(yellow) - 72.0,
         CGRectGetMinY(yellow) - 52.0, 144.0, 40.0);
-    self.sizeButton.frame = CGRectMake(
-        CGRectGetMaxX(self.startButton.frame) + 8.0,
-        CGRectGetMinY(self.startButton.frame), 76.0, 40.0);
     // Folder label hugs its text; long names truncate with an ellipsis.
     UIFont *labelFont = self.folderLabel.font
         ?: [UIFont systemFontOfSize:16];
@@ -609,53 +579,6 @@ static BOOL IsGameFolder(NSURL *url)
                 [self setInputReady:YES];
         });
     }
-}
-
-- (void)applyFillMode
-{
-    // Artwork frame/contentMode are resolved in viewDidLayoutSubviews.
-    self.blurView.hidden = self.fillMode;
-    [self.view setNeedsLayout];
-}
-
-- (void)setFillMode:(BOOL)fill
-{
-    // Must assign the ivar directly: self.fillMode = fill here would
-    // re-enter this setter forever (stack overflow at launch, since
-    // viewDidLoad assigns fillMode from NSUserDefaults).
-    _fillMode = fill;
-    [[NSUserDefaults standardUserDefaults] setBool:self.fillMode
-                                            forKey:@"AmagamiLauncherFillMode"];
-    [self applyFillMode];
-    [self.view setNeedsLayout];
-    [self.view layoutIfNeeded];
-}
-
-- (void)showSizeOptions
-{
-    UIAlertController *sheet = [UIAlertController
-        alertControllerWithTitle:@"창 크기"
-                         message:nil
-                  preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction
-        actionWithTitle:self.fillMode ? @"✓ 화면 비율에 맞게 꽉 채우기"
-                                      : @"화면 비율에 맞게 꽉 채우기"
-                  style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *action) {
-                    [self setFillMode:YES];
-                }]];
-    [sheet addAction:[UIAlertAction
-        actionWithTitle:self.fillMode ? @"기본 비율" : @"✓ 기본 비율"
-                  style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *action) {
-                    [self setFillMode:NO];
-                }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"취소"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.sizeButton;
-    sheet.popoverPresentationController.sourceRect = self.sizeButton.bounds;
-    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)pickFolder
@@ -828,10 +751,9 @@ extern "C" int AmagamiShellPrepare(int *argc, char ***argv)
             return 1;
         }
         setenv("AMAGAMI_PROJECT_PATH", gProjectPath.UTF8String, 1);
-        BOOL fill = [[NSUserDefaults standardUserDefaults]
-            boolForKey:@"AmagamiLauncherFillMode"];
-        setenv("AMAGAMI_FILL_MODE", fill ? "1" : "0", 1);
-        ShellLog(fill ? @"fill mode on" : @"fill mode off");
+        // Game screen is fixed at the original 4:3 letterbox; make
+        // sure no stale fill flag reaches the engine.
+        unsetenv("AMAGAMI_FILL_MODE");
 
         // argv: [0]=exe, project folder, -datapath=<sandbox>, -debugwin=no
         static std::vector<std::string> storage;
