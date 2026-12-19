@@ -422,6 +422,8 @@ static BOOL IsGameFolder(NSURL *url)
     self.folderLabel.textAlignment = NSTextAlignmentCenter;
     self.folderLabel.textColor = UIColor.whiteColor;
     self.folderLabel.font = [UIFont systemFontOfSize:16];
+    self.folderLabel.numberOfLines = 1;
+    self.folderLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     self.folderLabel.backgroundColor =
         [UIColor.blackColor colorWithAlphaComponent:0.55];
     self.folderLabel.layer.cornerRadius = 8;
@@ -449,8 +451,8 @@ static BOOL IsGameFolder(NSURL *url)
     self.sizeButton.backgroundColor =
         [UIColor.blackColor colorWithAlphaComponent:0.6];
     self.sizeButton.layer.cornerRadius = 10;
-    [self.sizeButton addTarget:self action:@selector(toggleFillMode)
-              forControlEvents:UIControlEventTouchDown];
+    [self.sizeButton addTarget:self action:@selector(showSizeOptions)
+              forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.sizeButton];
 
     [self refreshFolderUI];
@@ -465,6 +467,7 @@ static BOOL IsGameFolder(NSURL *url)
     } else {
         self.folderLabel.text = @"게임 폴더가 선택되지 않았어요 (data.xp3가 있는 폴더)";
     }
+    [self.view setNeedsLayout];
 }
 
 // The yellow button is part of the artwork: 800x450 (16:9) on iPhone,
@@ -492,6 +495,15 @@ static BOOL IsGameFolder(NSURL *url)
                      origin.y + img.height * 0.763,
                      img.width * 0.287,
                      img.height * 0.077);
+    // Keep the yellow button on screen in fill mode, where the artwork
+    // rect extends past the bounds and would crop it.
+    CGFloat margin = 8.0;
+    if (CGRectGetMaxY(yellow) > bounds.height - margin)
+        yellow.origin.y = bounds.height - margin - yellow.size.height;
+    if (yellow.origin.y < margin) yellow.origin.y = margin;
+    if (CGRectGetMaxX(yellow) > bounds.width - margin)
+        yellow.origin.x = bounds.width - margin - yellow.size.width;
+    if (yellow.origin.x < margin) yellow.origin.x = margin;
     self.pickButton.frame = yellow;
     self.startButton.frame = CGRectMake(
         CGRectGetMidX(yellow) - 72.0,
@@ -499,13 +511,18 @@ static BOOL IsGameFolder(NSURL *url)
     self.sizeButton.frame = CGRectMake(
         CGRectGetMaxX(self.startButton.frame) + 8.0,
         CGRectGetMinY(self.startButton.frame), 76.0, 40.0);
-    CGFloat labelW = MAX(yellow.size.width, 340.0);
+    // Folder label hugs its text; long names truncate with an ellipsis.
+    CGFloat textW = [self.folderLabel.text ?: @""
+        sizeWithAttributes:@{NSFontAttributeName: self.folderLabel.font}].width;
+    CGFloat labelW = MIN(textW + 24.0, MIN(bounds.width - 32.0, 420.0));
     CGFloat labelY = phone
-        ? CGRectGetMinY(self.startButton.frame) - 40.0
+        ? CGRectGetMinY(self.startButton.frame) - 36.0
         : CGRectGetMaxY(yellow) + 10.0;
-    self.folderLabel.frame = CGRectMake(
-        CGRectGetMidX(yellow) - labelW / 2.0,
-        labelY, labelW, 30.0);
+    if (labelY + 26.0 > bounds.height - margin)
+        labelY = bounds.height - margin - 26.0;
+    CGFloat labelX = CGRectGetMidX(yellow) - labelW / 2.0;
+    labelX = MAX(margin, MIN(labelX, bounds.width - margin - labelW));
+    self.folderLabel.frame = CGRectMake(labelX, labelY, labelW, 26.0);
 }
 
 - (void)applyFillMode
@@ -516,14 +533,42 @@ static BOOL IsGameFolder(NSURL *url)
     self.blurView.hidden = self.fillMode;
 }
 
-- (void)toggleFillMode
+- (void)setFillMode:(BOOL)fill
 {
-    self.fillMode = !self.fillMode;
+    self.fillMode = fill;
     [[NSUserDefaults standardUserDefaults] setBool:self.fillMode
                                             forKey:@"AmagamiLauncherFillMode"];
     [self applyFillMode];
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
+}
+
+- (void)showSizeOptions
+{
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:@"창 크기"
+                         message:nil
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:self.fillMode ? @"✓ 화면 비율에 맞게 꽉 채우기"
+                                      : @"화면 비율에 맞게 꽉 채우기"
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+                    [weakSelf setFillMode:YES];
+                }]];
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:self.fillMode ? @"기본 비율" : @"✓ 기본 비율"
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+                    [weakSelf setFillMode:NO];
+                }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"취소"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.sizeButton;
+    sheet.popoverPresentationController.sourceRect = self.sizeButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)pickFolder
@@ -546,6 +591,7 @@ static BOOL IsGameFolder(NSURL *url)
     if (!IsGameFolder(url)) {
         if (scoped) [url stopAccessingSecurityScopedResource];
         self.folderLabel.text = @"data.xp3가 있는 폴더를 골라줘";
+        [self.view setNeedsLayout];
         ShellLog(@"picked folder has no data.xp3");
         return;
     }
@@ -570,6 +616,7 @@ static BOOL IsGameFolder(NSURL *url)
         self.started = YES;
     } else {
         self.folderLabel.text = @"먼저 게임 폴더를 선택해 주세요";
+        [self.view setNeedsLayout];
     }
 }
 
