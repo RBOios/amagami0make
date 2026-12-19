@@ -94,6 +94,310 @@ def dedupe_keep_first(path: Path, block: str, what: str) -> None:
     print(f"deduped {what}")
 
 
+# Hangul jamo composition helpers inserted into SDLApplication.cpp
+# by patch 8k in main() below.
+AMAGAMI_HANGUL_HELPERS = r'''
+// Amagami: Hangul jamo composition (see patch script 8k).
+// SDL's iOS keyboard path never reports marked/composing text:
+// each jamo keystroke arrives as its own SDL_TEXTINPUT event, so
+// typing a name inserted the jamo one by one instead of composed
+// syllables. Compose compatibility/conjoining jamo here with the
+// usual two-set automaton. The composition is shown as a single
+// character in the edit layer and replaced in place (backspace +
+// key press) as more jamo arrive, the same way the SDL_TEXTEDITING
+// path below replaces an IME composition.
+struct AmagamiHangulAction
+{
+	int kind; // 0 = key press of ch, 1 = backspace
+	int ch;
+};
+static int amagamiHangulInitial = -1;
+static int amagamiHangulMedial = -1;
+static int amagamiHangulFinal = 0;
+static bool amagamiHangulComposing = false;
+static const int amagamiHangulInitialCodes[19] = {
+	0x3131, 0x3132, 0x3134, 0x3137, 0x3138, 0x3139, 0x3141,
+	0x3142, 0x3143, 0x3145, 0x3146, 0x3147, 0x3148, 0x3149,
+	0x314A, 0x314B, 0x314C, 0x314D, 0x314E
+};
+static const int amagamiHangulFinalCodes[28] = {
+	0, 0x3131, 0x3132, 0x3133, 0x3134, 0x3135, 0x3136, 0x3137,
+	0x3139, 0x313A, 0x313B, 0x313C, 0x313D, 0x313E, 0x313F,
+	0x3140, 0x3141, 0x3142, 0x3144, 0x3145, 0x3146, 0x3147,
+	0x3148, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E
+};
+static bool AmagamiHangulComposing()
+{
+	return amagamiHangulComposing;
+}
+static void AmagamiHangulFlush()
+{
+	amagamiHangulInitial = -1;
+	amagamiHangulMedial = -1;
+	amagamiHangulFinal = 0;
+	amagamiHangulComposing = false;
+}
+static int AmagamiHangulShown()
+{
+	if (amagamiHangulInitial >= 0 && amagamiHangulMedial >= 0)
+	{
+		return 0xAC00 +
+			(amagamiHangulInitial * 21 + amagamiHangulMedial) * 28 +
+			amagamiHangulFinal;
+	}
+	if (amagamiHangulInitial >= 0)
+	{
+		return amagamiHangulInitialCodes[amagamiHangulInitial];
+	}
+	if (amagamiHangulMedial >= 0)
+	{
+		return 0x314F + amagamiHangulMedial;
+	}
+	return 0;
+}
+static int AmagamiHangulCombineMedial(int base, int add)
+{
+	if (base == 8 && add == 0) return 9;   // ㅗ+ㅏ=ㅘ
+	if (base == 8 && add == 1) return 10;  // ㅗ+ㅐ=ㅙ
+	if (base == 8 && add == 20) return 11; // ㅗ+ㅣ=ㅚ
+	if (base == 13 && add == 4) return 14; // ㅜ+ㅓ=ㅝ
+	if (base == 13 && add == 5) return 15; // ㅜ+ㅔ=ㅞ
+	if (base == 13 && add == 20) return 16;// ㅜ+ㅣ=ㅟ
+	if (base == 18 && add == 20) return 19;// ㅡ+ㅣ=ㅢ
+	return -1;
+}
+static int AmagamiHangulBaseMedial(int medial)
+{
+	if (medial >= 9 && medial <= 11) return 8;
+	if (medial >= 14 && medial <= 16) return 13;
+	if (medial == 19) return 18;
+	return -1;
+}
+static int AmagamiHangulCombineFinal(int base, int add)
+{
+	if (base == 1 && add == 19) return 3;  // ㄱ+ㅅ=ㄳ
+	if (base == 4 && add == 22) return 5;  // ㄴ+ㅈ=ㄵ
+	if (base == 4 && add == 27) return 6;  // ㄴ+ㅎ=ㄶ
+	if (base == 8 && add == 1) return 9;   // ㄹ+ㄱ=ㄺ
+	if (base == 8 && add == 16) return 10; // ㄹ+ㅁ=ㄻ
+	if (base == 8 && add == 17) return 11; // ㄹ+ㅂ=ㄼ
+	if (base == 8 && add == 19) return 12; // ㄹ+ㅅ=ㄽ
+	if (base == 8 && add == 25) return 13; // ㄹ+ㅌ=ㄾ
+	if (base == 8 && add == 26) return 14; // ㄹ+ㅍ=ㄿ
+	if (base == 8 && add == 27) return 15; // ㄹ+ㅎ=ㅀ
+	if (base == 17 && add == 19) return 18;// ㅂ+ㅅ=ㅄ
+	return -1;
+}
+// Remaining final after splitting a compound final (or 0), and
+// the initial that moves to the next syllable before a vowel.
+static int AmagamiHangulSplitFinal(int final, int *nextInitial)
+{
+	static const int rest[28] = {
+		0, 0, 0, 1, 0, 4, 4, 0, 0, 8, 8, 8, 8, 8, 8, 8,
+		0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0
+	};
+	static const int next[28] = {
+		-1, 0, 1, 9, 2, 12, 18, 3, 5, 0, 6, 7, 9, 16, 17,
+		18, 6, 7, 9, 9, 10, 11, 12, 14, 15, 16, 17, 18
+	};
+	*nextInitial = next[final];
+	return rest[final];
+}
+// Feed one character. Returns the number of actions written, or
+// -1 if ch is not a jamo (caller flushes and passes it through).
+static int AmagamiHangulFeed(int ch, AmagamiHangulAction *out)
+{
+	int initial = -1;
+	int medial = -1;
+	int final = 0;
+	if (ch >= 0x314F && ch <= 0x3163)
+	{
+		medial = ch - 0x314F;
+	}
+	else if (ch >= 0x1161 && ch <= 0x1175)
+	{
+		medial = ch - 0x1161;
+	}
+	else if (ch >= 0x1100 && ch <= 0x1112)
+	{
+		initial = ch - 0x1100;
+	}
+	else if (ch >= 0x11A8 && ch <= 0x11C2)
+	{
+		final = ch - 0x11A7;
+	}
+	else
+	{
+		for (int i = 0; i < 19; i++)
+		{
+			if (amagamiHangulInitialCodes[i] == ch)
+			{
+				initial = i;
+			}
+		}
+		for (int i = 1; i < 28; i++)
+		{
+			if (amagamiHangulFinalCodes[i] == ch)
+			{
+				final = i;
+			}
+		}
+		if (initial < 0 && final == 0)
+		{
+			return -1;
+		}
+		if (initial < 0)
+		{
+			// Compound final with no syllable to attach to;
+			// pass it through as-is.
+			return -1;
+		}
+	}
+	int n = 0;
+	if (!amagamiHangulComposing)
+	{
+		amagamiHangulInitial = initial;
+		amagamiHangulMedial = medial;
+		amagamiHangulFinal = 0;
+		amagamiHangulComposing = true;
+		out[n].kind = 0;
+		out[n].ch = AmagamiHangulShown();
+		return n + 1;
+	}
+	if (medial >= 0)
+	{
+		if (amagamiHangulFinal > 0)
+		{
+			int nextInitial = -1;
+			int rest = AmagamiHangulSplitFinal(
+				amagamiHangulFinal, &nextInitial);
+			amagamiHangulFinal = rest;
+			out[n].kind = 1;
+			out[n].ch = 0;
+			n++;
+			out[n].kind = 0;
+			out[n].ch = AmagamiHangulShown();
+			n++;
+			amagamiHangulInitial = nextInitial;
+			amagamiHangulMedial = medial;
+			amagamiHangulFinal = 0;
+			out[n].kind = 0;
+			out[n].ch = AmagamiHangulShown();
+			return n + 1;
+		}
+		if (amagamiHangulMedial < 0)
+		{
+			amagamiHangulMedial = medial;
+			out[n].kind = 1;
+			out[n].ch = 0;
+			n++;
+			out[n].kind = 0;
+			out[n].ch = AmagamiHangulShown();
+			return n + 1;
+		}
+		int combined = AmagamiHangulCombineMedial(
+			amagamiHangulMedial, medial);
+		if (combined >= 0)
+		{
+			amagamiHangulMedial = combined;
+			out[n].kind = 1;
+			out[n].ch = 0;
+			n++;
+			out[n].kind = 0;
+			out[n].ch = AmagamiHangulShown();
+			return n + 1;
+		}
+		// Commit the current syllable/vowel, start a new vowel.
+		amagamiHangulInitial = -1;
+		amagamiHangulMedial = medial;
+		amagamiHangulFinal = 0;
+		out[n].kind = 0;
+		out[n].ch = AmagamiHangulShown();
+		return n + 1;
+	}
+	// Consonant.
+	if (amagamiHangulInitial >= 0 && amagamiHangulMedial >= 0 &&
+		amagamiHangulFinal == 0 && final > 0)
+	{
+		amagamiHangulFinal = final;
+		out[n].kind = 1;
+		out[n].ch = 0;
+		n++;
+		out[n].kind = 0;
+		out[n].ch = AmagamiHangulShown();
+		return n + 1;
+	}
+	if (amagamiHangulFinal > 0 && final > 0)
+	{
+		int combined = AmagamiHangulCombineFinal(
+			amagamiHangulFinal, final);
+		if (combined >= 0)
+		{
+			amagamiHangulFinal = combined;
+			out[n].kind = 1;
+			out[n].ch = 0;
+			n++;
+			out[n].kind = 0;
+			out[n].ch = AmagamiHangulShown();
+			return n + 1;
+		}
+	}
+	// Commit and start a new syllable with this consonant.
+	amagamiHangulInitial = initial;
+	amagamiHangulMedial = -1;
+	amagamiHangulFinal = 0;
+	out[n].kind = 0;
+	out[n].ch = AmagamiHangulShown();
+	return n + 1;
+}
+// Backspace while composing decomposes one jamo step instead of
+// deleting the whole syllable. Returns 0 when not composing.
+static int AmagamiHangulBackspace(AmagamiHangulAction *out)
+{
+	if (!amagamiHangulComposing)
+	{
+		return 0;
+	}
+	int n = 0;
+	out[n].kind = 1;
+	out[n].ch = 0;
+	n++;
+	if (amagamiHangulFinal > 0)
+	{
+		int nextInitial = -1;
+		amagamiHangulFinal = AmagamiHangulSplitFinal(
+			amagamiHangulFinal, &nextInitial);
+		out[n].kind = 0;
+		out[n].ch = AmagamiHangulShown();
+		return n + 1;
+	}
+	if (amagamiHangulMedial >= 0)
+	{
+		int base = AmagamiHangulBaseMedial(amagamiHangulMedial);
+		if (base >= 0)
+		{
+			amagamiHangulMedial = base;
+			out[n].kind = 0;
+			out[n].ch = AmagamiHangulShown();
+			return n + 1;
+		}
+		amagamiHangulMedial = -1;
+		if (amagamiHangulInitial >= 0)
+		{
+			out[n].kind = 0;
+			out[n].ch = AmagamiHangulShown();
+			return n + 1;
+		}
+		AmagamiHangulFlush();
+		return n;
+	}
+	AmagamiHangulFlush();
+	return n;
+}
+
+'''
+
+
 def main() -> None:
     engine = Path(sys.argv[1])
     repo = Path(sys.argv[2])
@@ -1336,6 +1640,158 @@ def main() -> None:
             "}",
             "SDL launch screen landscape",
         )
+
+    # 8k. Hangul jamo composition for the name-entry edit fields.
+    #     SDL's iOS keyboard path (SDL_uikitviewcontroller) never
+    #     reports marked/composing text -- there is no
+    #     SDL_SendEditingText call on iOS at all -- so each jamo
+    #     keystroke arrives as its own SDL_TEXTINPUT event and the
+    #     edit layer inserted them one by one ("마니" typed as
+    #     ㅁㅏㄴㅣ, build #55 name-change screen). Compose jamo
+    #     natively with a two-set automaton: the composition is
+    #     shown as one character and replaced in place (VK_BACK +
+    #     key press, like the SDL_TEXTEDITING path), backspace
+    #     decomposes one jamo step, and a tap / caret key / other
+    #     character commits it. Already-composed syllables and
+    #     non-jamo text pass through unchanged. The anchors are in
+    #     regions no earlier patch touches, so they apply cleanly
+    #     on both a pristine tree and the cached patched engine.
+    replace_once(
+        sdl_app,
+        "void TVPWindowWindow::window_receive_event(SDL_Event event)\n"
+        "{\n"
+        "\tif (this->isBeingDeleted)\n",
+        AMAGAMI_HANGUL_HELPERS +
+        "void TVPWindowWindow::window_receive_event(SDL_Event event)\n"
+        "{\n"
+        "\t// Amagami: a tap or caret-moving key commits any Hangul\n"
+        "\t// composition in progress (see 8k). Jamo key-downs from\n"
+        "\t// the software keyboard must not commit it: SDL sends a\n"
+        "\t// key-down with an unknown scancode before each jamo\n"
+        "\t// SDL_TEXTINPUT.\n"
+        "\tif (event.type == SDL_MOUSEBUTTONDOWN ||\n"
+        "\t\tevent.type == SDL_FINGERDOWN ||\n"
+        "\t\t(event.type == SDL_KEYDOWN &&\n"
+        "\t\t\t(event.key.keysym.sym == SDLK_LEFT ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_RIGHT ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_UP ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_DOWN ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_HOME ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_END ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_DELETE ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_RETURN ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_ESCAPE ||\n"
+        "\t\t\t\tevent.key.keysym.sym == SDLK_TAB)))\n"
+        "\t{\n"
+        "\t\tAmagamiHangulFlush();\n"
+        "\t}\n"
+        "\tif (this->isBeingDeleted)\n",
+        "hangul composition helpers",
+    )
+    replace_once(
+        sdl_app,
+        "\t\t\t\tcase SDL_TEXTINPUT:\n"
+        "\t\t\t\tcase SDL_TEXTEDITING:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tif (!SDL_IsTextInputActive())\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\treturn;\n"
+        "\t\t\t\t\t}\n",
+        "\t\t\t\tcase SDL_TEXTINPUT:\n"
+        "\t\t\t\tcase SDL_TEXTEDITING:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tif (!SDL_IsTextInputActive())\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\treturn;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\t// Amagami: compose Hangul jamo (see 8k).\n"
+        "\t\t\t\t\t// Only when no SDL_TEXTEDITING composition\n"
+        "\t\t\t\t\t// is in flight; that path keeps its own\n"
+        "\t\t\t\t\t// replacement logic below.\n"
+        "\t\t\t\t\tif (event.type == SDL_TEXTINPUT &&\n"
+        "\t\t\t\t\t\t!this->imeCompositionLen)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tsize_t hangul_len =\n"
+        "\t\t\t\t\t\t\tTVPUtf8ToWideCharString(\n"
+        "\t\t\t\t\t\t\t\t(const char*)(event.text.text),\n"
+        "\t\t\t\t\t\t\t\tnullptr);\n"
+        "\t\t\t\t\t\tif (hangul_len == (size_t)-1)\n"
+        "\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\treturn;\n"
+        "\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\ttjs_char *hangul_buffer =\n"
+        "\t\t\t\t\t\t\tnew tjs_char[hangul_len + 1];\n"
+        "\t\t\t\t\t\tTVPUtf8ToWideCharString(\n"
+        "\t\t\t\t\t\t\t(const char*)(event.text.text),\n"
+        "\t\t\t\t\t\t\thangul_buffer);\n"
+        "\t\t\t\t\t\tfor (size_t i = 0; i < hangul_len; i++)\n"
+        "\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\tAmagamiHangulAction actions[4];\n"
+        "\t\t\t\t\t\t\tbool was_composing =\n"
+        "\t\t\t\t\t\t\t\tAmagamiHangulComposing();\n"
+        "\t\t\t\t\t\t\tint count = AmagamiHangulFeed(\n"
+        "\t\t\t\t\t\t\t\t(int)hangul_buffer[i], actions);\n"
+        "\t\t\t\t\t\t\tif (count < 0)\n"
+        "\t\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t\tAmagamiHangulFlush();\n"
+        "\t\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnKeyPressInputEvent(this->TJSNativeInstance, hangul_buffer[i]));\n"
+        "\t\t\t\t\t\t\t\tcontinue;\n"
+        "\t\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\t\tif (!was_composing)\n"
+        "\t\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t\tTVPAddLog(ttstr(\"amagami hangul compose\"));\n"
+        "\t\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\t\tfor (int j = 0; j < count; j++)\n"
+        "\t\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t\tif (actions[j].kind == 1)\n"
+        "\t\t\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnKeyDownInputEvent(this->TJSNativeInstance, VK_BACK, 0));\n"
+        "\t\t\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnKeyUpInputEvent(this->TJSNativeInstance, VK_BACK, 0));\n"
+        "\t\t\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\t\t\telse\n"
+        "\t\t\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnKeyPressInputEvent(this->TJSNativeInstance, (tjs_char)actions[j].ch));\n"
+        "\t\t\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\tdelete[] hangul_buffer;\n"
+        "\t\t\t\t\t\treturn;\n"
+        "\t\t\t\t\t}\n",
+        "hangul composition text input",
+    )
+    replace_once(
+        sdl_app,
+        "\t\t\t\tcase SDL_KEYDOWN:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tif (SDL_IsTextInputActive())\n",
+        "\t\t\t\tcase SDL_KEYDOWN:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\t// Amagami: backspace decomposes the Hangul\n"
+        "\t\t\t\t\t// composition one jamo step (see 8k)\n"
+        "\t\t\t\t\t// instead of deleting the whole syllable.\n"
+        "\t\t\t\t\tif (event.key.keysym.sym == SDLK_BACKSPACE &&\n"
+        "\t\t\t\t\t\tAmagamiHangulComposing())\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tAmagamiHangulAction actions[4];\n"
+        "\t\t\t\t\t\tint count =\n"
+        "\t\t\t\t\t\t\tAmagamiHangulBackspace(actions);\n"
+        "\t\t\t\t\t\tfor (int j = 0; j < count; j++)\n"
+        "\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\tif (actions[j].kind == 1)\n"
+        "\t\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnKeyDownInputEvent(this->TJSNativeInstance, VK_BACK, 0));\n"
+        "\t\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnKeyUpInputEvent(this->TJSNativeInstance, VK_BACK, 0));\n"
+        "\t\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\t\telse\n"
+        "\t\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnKeyPressInputEvent(this->TJSNativeInstance, (tjs_char)actions[j].ch));\n"
+        "\t\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\treturn true;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\tif (SDL_IsTextInputActive())\n",
+        "hangul composition backspace",
+    )
 
     # 9. No fill/stretch mode: the game screen stays at the original
     #    4:3 letterbox. (Cached engines patched by older builds still
