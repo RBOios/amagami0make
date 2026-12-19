@@ -224,6 +224,12 @@ def main() -> None:
     text = text.replace("com.rboios.amagami0make", "com.amagami0make")
     text = text.replace('MACOSX_BUNDLE_BUNDLE_NAME "Kirikiri SDL2"',
                         'MACOSX_BUNDLE_BUNDLE_NAME "Amagami0make"')
+    text = text.replace('MACOSX_BUNDLE_BUNDLE_VERSION "0.0.0"',
+                        'MACOSX_BUNDLE_BUNDLE_VERSION "1.0"')
+    text = text.replace('MACOSX_BUNDLE_SHORT_VERSION_STRING "dev"',
+                        'MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0"')
+    text = text.replace('MACOSX_BUNDLE_LONG_VERSION_STRING "Development version"',
+                        'MACOSX_BUNDLE_LONG_VERSION_STRING "1.0"')
     cmake.write_text(text, encoding="utf-8")
     print("patched bundle identity")
 
