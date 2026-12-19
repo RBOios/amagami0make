@@ -1059,6 +1059,76 @@ def main() -> None:
         "long-press drag cancel",
     )
 
+    # 8j. Long-press wake event type (build #53 crash fix). The wake
+    #     timer originally pushed a bare SDL_USEREVENT, but the
+    #     engine's NativeEventQueue registers its custom event type
+    #     with SDL_RegisterEvents(1), which hands out SDL_USEREVENT
+    #     itself as the first user event type. sdl_process_events
+    #     therefore mistook the wake event for a native event and
+    #     called ((NativeEvent*)event.user.data2)->HandleEvent()
+    #     with data2 == nullptr: signal 11 inside sdl_process_events
+    #     right after "amagami long-press right click" was logged.
+    #     Register a dedicated event type for the wake-up instead
+    #     and ignore it in the poll loop (the long-press check at
+    #     the top of sdl_process_events already handled it).
+    #     These are separate small replace_once patches so they
+    #     apply cleanly on top of the cached build-#53 engine form
+    #     as well as a pristine tree (8f/8g run first either way).
+    replace_once(
+        sdl_app,
+        "static Uint32 SDLCALL AmagamiLongPressWake(Uint32 interval, void *param)\n"
+        "{\n"
+        "\tSDL_Event event;\n"
+        "\tSDL_zero(event);\n"
+        "\tevent.type = SDL_USEREVENT;\n",
+        "static Uint32 amagamiLongPressWakeEventType = 0;\n"
+        "static Uint32 SDLCALL AmagamiLongPressWake(Uint32 interval, void *param)\n"
+        "{\n"
+        "\tif (!amagamiLongPressWakeEventType)\n"
+        "\t{\n"
+        "\t\treturn 0;\n"
+        "\t}\n"
+        "\tSDL_Event event;\n"
+        "\tSDL_zero(event);\n"
+        "\tevent.type = amagamiLongPressWakeEventType;\n",
+        "long-press wake event type",
+    )
+    replace_once(
+        sdl_app,
+        "\t\t\tamagamiLongPressTimer = SDL_AddTimer(\n",
+        "\t\t\tif (!amagamiLongPressWakeEventType)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tamagamiLongPressWakeEventType =\n"
+        "\t\t\t\t\tSDL_RegisterEvents(1);\n"
+        "\t\t\t}\n"
+        "\t\t\tamagamiLongPressTimer = SDL_AddTimer(\n",
+        "long-press wake event registration",
+    )
+    replace_once(
+        sdl_app,
+        "\t\tif (event.type == NativeEventQueueImplement::native_event_queue_custom_event_type)\n"
+        "\t\t{\n"
+        "\t\t\t((NativeEvent*)event.user.data2)->HandleEvent();\n"
+        "\t\t}\n"
+        "\t\telse\n"
+        "#endif\n"
+        "\t\tif (_currentWindowWindow)\n",
+        "\t\tif (amagamiLongPressWakeEventType &&\n"
+        "\t\t\tevent.type == amagamiLongPressWakeEventType)\n"
+        "\t\t{\n"
+        "\t\t\t// Long-press wake-up only; handled by the check\n"
+        "\t\t\t// at the top of sdl_process_events.\n"
+        "\t\t}\n"
+        "\t\telse if (event.type == NativeEventQueueImplement::native_event_queue_custom_event_type)\n"
+        "\t\t{\n"
+        "\t\t\t((NativeEvent*)event.user.data2)->HandleEvent();\n"
+        "\t\t}\n"
+        "\t\telse\n"
+        "#endif\n"
+        "\t\tif (_currentWindowWindow)\n",
+        "long-press wake event ignore",
+    )
+
     # 8i. SDL's launch-screen controller reports all orientations
     #     and refuses autorotation, so the app starts portrait and
     #     visibly rotates when the landscape launcher window appears
