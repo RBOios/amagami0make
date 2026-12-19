@@ -658,21 +658,78 @@ def main() -> None:
     #    held down is flushed from sdl_process_events.
     sdl_app = engine / "src/core/sdl2/SDLApplication.cpp"
 
-    # 8a. Held-left-down state and flush helper.
+    # 8a. Held-left-down state, flush helper, and two-finger
+    #     tracking. The tracking sits at the top of
+    #     window_receive_event_input, BEFORE the hasDrawn /
+    #     CanDeliverEvents gates: those gates drop events
+    #     asymmetrically (a finger-down counted while the window
+    #     is deliverable, its finger-up dropped while a
+    #     transition/movie makes it undeliverable, or vice versa),
+    #     which desynced the old plain counter inside the gated
+    #     switch and made later two-finger taps vanish with no
+    #     log trace in some scenes (build #54: every logged
+    #     two-finger tap opened/closed correctly, the failing
+    #     taps never logged at all). Track finger IDs instead,
+    #     latch once per touch session so a bouncing finger
+    #     (2->1->2) cannot open and instantly close the menu,
+    #     and expire stale entries so a lost finger-up heals
+    #     instead of breaking every later tap.
     replace_any(
         sdl_app,
         [
             # pristine
             "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
-            "\tif (this->isBeingDeleted)",
+            "\tif (this->isBeingDeleted)\n"
+            "\t{\n"
+            "\t\tdelete this;\n"
+            "\t\treturn false;\n"
+            "\t}\n",
             # cached engine, build #33-#47 form
             "static int amagamiFingerCount = 0;\n"
             "static bool amagamiSuppressLeftUp = false;\n\n"
             "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
             "\t// amagami two-finger right click state above\n"
-            "\tif (this->isBeingDeleted)",
+            "\tif (this->isBeingDeleted)\n"
+            "\t{\n"
+            "\t\tdelete this;\n"
+            "\t\treturn false;\n"
+            "\t}\n",
+            # cached engine, build #48-#54 form
+            "static int amagamiFingerCount = 0;\n"
+            "static bool amagamiSuppressLeftUp = false;\n"
+            "static bool amagamiHeldLeftDown = false;\n"
+            "static Uint32 amagamiHeldLeftDownTick = 0;\n"
+            "static int amagamiHeldLeftX = 0;\n"
+            "static int amagamiHeldLeftY = 0;\n"
+            "static tjs_uint32 amagamiHeldLeftShift = 0;\n"
+            "// Window in which a second finger turns the tap into a\n"
+            "// two-finger (right-click) tap instead of a left click.\n"
+            "static const Uint32 amagamiTwoFingerWindowMs = 250;\n\n"
+            "void TVPWindowWindow::AmagamiFlushHeldLeftDown()\n"
+            "{\n"
+            "\tif (!amagamiHeldLeftDown)\n"
+            "\t{\n"
+            "\t\treturn;\n"
+            "\t}\n"
+            "\tamagamiHeldLeftDown = false;\n"
+            "\tif (this->TJSNativeInstance)\n"
+            "\t{\n"
+            "\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, amagamiHeldLeftX, amagamiHeldLeftY, tTVPMouseButton::mbLeft, amagamiHeldLeftShift));\n"
+            "\t}\n"
+            "}\n\n"
+            "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
+            "\t// amagami two-finger right click state above\n"
+            "\tif (this->isBeingDeleted)\n"
+            "\t{\n"
+            "\t\tdelete this;\n"
+            "\t\treturn false;\n"
+            "\t}\n",
         ],
         "static int amagamiFingerCount = 0;\n"
+        "static SDL_FingerID amagamiFingerIds[16];\n"
+        "static Uint32 amagamiFingerIdTick[16];\n"
+        "static int amagamiFingerIdCount = 0;\n"
+        "static bool amagamiTwoFingerLatched = false;\n"
         "static bool amagamiSuppressLeftUp = false;\n"
         "static bool amagamiHeldLeftDown = false;\n"
         "static Uint32 amagamiHeldLeftDownTick = 0;\n"
@@ -696,7 +753,105 @@ def main() -> None:
         "}\n\n"
         "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
         "\t// amagami two-finger right click state above\n"
-        "\tif (this->isBeingDeleted)",
+        "\tif (this->isBeingDeleted)\n"
+        "\t{\n"
+        "\t\tdelete this;\n"
+        "\t\treturn false;\n"
+        "\t}\n"
+        "\t// Amagami two-finger tracking before the hasDrawn /\n"
+        "\t// CanDeliverEvents gates (see patch script 8a): finger\n"
+        "\t// events must be counted even when the gates below\n"
+        "\t// would drop them, or the count desyncs and later\n"
+        "\t// two-finger taps silently do nothing.\n"
+        "\tif (event.type == SDL_FINGERDOWN ||\n"
+        "\t\tevent.type == SDL_FINGERUP)\n"
+        "\t{\n"
+        "\t\tUint32 now = SDL_GetTicks();\n"
+        "\t\tif (event.type == SDL_FINGERDOWN)\n"
+        "\t\t{\n"
+        "\t\t\tfor (int i = 0; i < amagamiFingerIdCount; )\n"
+        "\t\t\t{\n"
+        "\t\t\t\tif (now - amagamiFingerIdTick[i] > 4000)\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tamagamiFingerIdCount--;\n"
+        "\t\t\t\t\tamagamiFingerIds[i] =\n"
+        "\t\t\t\t\t\tamagamiFingerIds[amagamiFingerIdCount];\n"
+        "\t\t\t\t\tamagamiFingerIdTick[i] =\n"
+        "\t\t\t\t\t\tamagamiFingerIdTick[amagamiFingerIdCount];\n"
+        "\t\t\t\t}\n"
+        "\t\t\t\telse\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\ti++;\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t\tif (amagamiFingerIdCount < 2)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tamagamiTwoFingerLatched = false;\n"
+        "\t\t\t}\n"
+        "\t\t\tbool known = false;\n"
+        "\t\t\tfor (int i = 0; i < amagamiFingerIdCount; i++)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tif (amagamiFingerIds[i] ==\n"
+        "\t\t\t\t\tevent.tfinger.fingerId)\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tknown = true;\n"
+        "\t\t\t\t\tamagamiFingerIdTick[i] = now;\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t\tif (!known && amagamiFingerIdCount < 16)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tamagamiFingerIds[amagamiFingerIdCount] =\n"
+        "\t\t\t\t\tevent.tfinger.fingerId;\n"
+        "\t\t\t\tamagamiFingerIdTick[amagamiFingerIdCount] = now;\n"
+        "\t\t\t\tamagamiFingerIdCount++;\n"
+        "\t\t\t}\n"
+        "\t\t\tamagamiFingerCount = amagamiFingerIdCount;\n"
+        "\t\t\tTVPAddLog(ttstr(\"amagami finger down count=\") +\n"
+        "\t\t\t\tttstr(amagamiFingerCount));\n"
+        "\t\t\tif (amagamiFingerCount >= 2 &&\n"
+        "\t\t\t\t!amagamiTwoFingerLatched)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tamagamiTwoFingerLatched = true;\n"
+        "\t\t\t\t// Cancel the held left down so the tap neither\n"
+        "\t\t\t\t// advances dialogue nor clicks a button; swallow\n"
+        "\t\t\t\t// its up.\n"
+        "\t\t\t\tamagamiHeldLeftDown = false;\n"
+        "\t\t\t\tamagamiSuppressLeftUp = true;\n"
+        "\t\t\t\tTVPAddLog(ttstr(\"amagami two-finger right click\"));\n"
+        "\t\t\t\tif (this->TJSNativeInstance)\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\ttjs_uint32 s =\n"
+        "\t\t\t\t\t\tTVP_TShiftState_To_uint32(GetShiftState());\n"
+        "\t\t\t\t\ts |= GetMouseButtonState();\n"
+        "\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
+        "\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\telse\n"
+        "\t\t{\n"
+        "\t\t\tfor (int i = 0; i < amagamiFingerIdCount; i++)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tif (amagamiFingerIds[i] ==\n"
+        "\t\t\t\t\tevent.tfinger.fingerId)\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tamagamiFingerIdCount--;\n"
+        "\t\t\t\t\tamagamiFingerIds[i] =\n"
+        "\t\t\t\t\t\tamagamiFingerIds[amagamiFingerIdCount];\n"
+        "\t\t\t\t\tamagamiFingerIdTick[i] =\n"
+        "\t\t\t\t\t\tamagamiFingerIdTick[amagamiFingerIdCount];\n"
+        "\t\t\t\t\tbreak;\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t\tamagamiFingerCount = amagamiFingerIdCount;\n"
+        "\t\t\tTVPAddLog(ttstr(\"amagami finger up count=\") +\n"
+        "\t\t\t\tttstr(amagamiFingerCount));\n"
+        "\t\t\tif (amagamiFingerCount == 0)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tamagamiTwoFingerLatched = false;\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n",
         "two-finger held state",
     )
 
@@ -770,20 +925,16 @@ def main() -> None:
         "two-finger hold left down",
     )
 
-    # 8d. Second finger cancels the held left down and posts the
-    #     right click. Also fires when the first finger was held
-    #     past the window (down already flushed): the integrated
-    #     menu hook opens regardless of conductor state.
+    # 8d. Finger counting used to live here, inside the
+    #     hasDrawn / CanDeliverEvents gated switch; it moved to
+    #     the top of window_receive_event_input in 8a (build
+    #     #55) so dropped events cannot desync it. This step now
+    #     only strips the old counting back to the pristine
+    #     switch header on cached engines; on a pristine tree
+    #     the header is already present and this is a no-op.
     replace_any(
         sdl_app,
         [
-            # pristine
-            "\t\t\t\tcase SDL_FINGERDOWN:\n"
-            "\t\t\t\tcase SDL_FINGERUP:\n"
-            "\t\t\t\t{\n"
-            "\t\t\t\t\tswitch (event.tfinger.type)\n"
-            "\t\t\t\t\t{\n"
-            "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
             # cached engine, build #46-#47 form
             "\t\t\t\tcase SDL_FINGERDOWN:\n"
             "\t\t\t\tcase SDL_FINGERUP:\n"
@@ -827,29 +978,36 @@ def main() -> None:
             "\t\t\t\t\tswitch (event.tfinger.type)\n"
             "\t\t\t\t\t{\n"
             "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
+            # cached engine, build #48-#54 form
+            "\t\t\t\tcase SDL_FINGERDOWN:\n"
+            "\t\t\t\tcase SDL_FINGERUP:\n"
+            "\t\t\t\t{\n"
+            "\t\t\t\t\tif (event.type == SDL_FINGERDOWN)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tamagamiFingerCount++;\n"
+            "\t\t\t\t\t\tif (amagamiFingerCount == 2)\n"
+            "\t\t\t\t\t\t{\n"
+            "\t\t\t\t\t\t\t// Cancel the held left down so the\n"
+            "\t\t\t\t\t\t\t// tap neither advances dialogue nor\n"
+            "\t\t\t\t\t\t\t// clicks a button; swallow its up.\n"
+            "\t\t\t\t\t\t\tamagamiHeldLeftDown = false;\n"
+            "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
+            "\t\t\t\t\t\t\tTVPAddLog(ttstr(\"amagami two-finger right click\"));\n"
+            "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
+            "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
+            "\t\t\t\t\t\t}\n"
+            "\t\t\t\t\t}\n"
+            "\t\t\t\t\telse if (amagamiFingerCount > 0)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tamagamiFingerCount--;\n"
+            "\t\t\t\t\t}\n"
+            "\t\t\t\t\tswitch (event.tfinger.type)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
         ],
         "\t\t\t\tcase SDL_FINGERDOWN:\n"
         "\t\t\t\tcase SDL_FINGERUP:\n"
         "\t\t\t\t{\n"
-        "\t\t\t\t\tif (event.type == SDL_FINGERDOWN)\n"
-        "\t\t\t\t\t{\n"
-        "\t\t\t\t\t\tamagamiFingerCount++;\n"
-        "\t\t\t\t\t\tif (amagamiFingerCount == 2)\n"
-        "\t\t\t\t\t\t{\n"
-        "\t\t\t\t\t\t\t// Cancel the held left down so the\n"
-        "\t\t\t\t\t\t\t// tap neither advances dialogue nor\n"
-        "\t\t\t\t\t\t\t// clicks a button; swallow its up.\n"
-        "\t\t\t\t\t\t\tamagamiHeldLeftDown = false;\n"
-        "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
-        "\t\t\t\t\t\t\tTVPAddLog(ttstr(\"amagami two-finger right click\"));\n"
-        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
-        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
-        "\t\t\t\t\t\t}\n"
-        "\t\t\t\t\t}\n"
-        "\t\t\t\t\telse if (amagamiFingerCount > 0)\n"
-        "\t\t\t\t\t{\n"
-        "\t\t\t\t\t\tamagamiFingerCount--;\n"
-        "\t\t\t\t\t}\n"
         "\t\t\t\t\tswitch (event.tfinger.type)\n"
         "\t\t\t\t\t{\n"
         "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
@@ -937,6 +1095,11 @@ def main() -> None:
         "\t\t\t}\n"
         "\t\t\tUint32 elapsed =\n"
         "\t\t\t\tSDL_GetTicks() - amagamiHeldLeftDownTick;\n"
+        "\t\t\tif (!amagamiLongPressWakeEventType)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tamagamiLongPressWakeEventType =\n"
+        "\t\t\t\t\tSDL_RegisterEvents(1);\n"
+        "\t\t\t}\n"
         "\t\t\tamagamiLongPressTimer = SDL_AddTimer(\n"
         "\t\t\t\telapsed < amagamiLongPressMs\n"
         "\t\t\t\t\t? amagamiLongPressMs - elapsed : 1,\n"
@@ -1003,11 +1166,16 @@ def main() -> None:
         "// click wait, so a still finger produces no events to\n"
         "// notice the 3s mark with. This timer just wakes the loop;\n"
         "// sdl_process_events does the actual long-press check.\n"
+        "static Uint32 amagamiLongPressWakeEventType = 0;\n"
         "static Uint32 SDLCALL AmagamiLongPressWake(Uint32 interval, void *param)\n"
         "{\n"
+        "\tif (!amagamiLongPressWakeEventType)\n"
+        "\t{\n"
+        "\t\treturn 0;\n"
+        "\t}\n"
         "\tSDL_Event event;\n"
         "\tSDL_zero(event);\n"
-        "\tevent.type = SDL_USEREVENT;\n"
+        "\tevent.type = amagamiLongPressWakeEventType;\n"
         "\tSDL_PushEvent(&event);\n"
         "\treturn 0;\n"
         "}\n\n"
