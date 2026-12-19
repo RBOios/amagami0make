@@ -386,7 +386,10 @@ static BOOL IsGameFolder(NSURL *url)
 - (void)setInputReady:(BOOL)ready
 {
     if (ready && self.inputReady) return;
-    self.inputReady = ready;
+    // Must assign the ivar directly: self.inputReady = ready here would
+    // re-enter this setter forever (stack overflow in viewDidLoad,
+    // which calls setInputReady:NO before finishing).
+    _inputReady = ready;
     self.startButton.enabled = ready;
     self.pickButton.enabled = ready;
     self.sizeButton.enabled = ready;
@@ -403,10 +406,9 @@ static BOOL IsGameFolder(NSURL *url)
     [super viewWillTransitionToSize:size
           withTransitionCoordinator:coordinator];
     [self setInputReady:NO];
-    __unsafe_unretained typeof(self) weakSelf = self;
     [coordinator animateAlongsideTransition:nil
                                  completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
-        [weakSelf setInputReady:YES];
+        [self setInputReady:YES];
     }];
 }
 
@@ -441,6 +443,7 @@ static BOOL IsGameFolder(NSURL *url)
     self.fillMode = [[NSUserDefaults standardUserDefaults]
         boolForKey:@"AmagamiLauncherFillMode"];
     [self applyFillMode];
+    ShellLog(@"launcher viewDidLoad bg done");
 
     self.pickButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [self.pickButton setTitle:@"게임 폴더 선택" forState:UIControlStateNormal];
@@ -494,17 +497,17 @@ static BOOL IsGameFolder(NSURL *url)
               forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.sizeButton];
 
+    ShellLog(@"launcher viewDidLoad buttons done");
     [self refreshFolderUI];
     // The app may launch portrait and rotate to landscape; taps during
     // that animation are swallowed by the transition (first tap only
     // flickers). Keep buttons disabled until the view is landscape,
     // with a timer fallback so input can never stay locked.
     [self setInputReady:NO];
-    __unsafe_unretained typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                  (int64_t)(1.2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        [weakSelf setInputReady:YES];
+        [self setInputReady:YES];
     });
     ShellLog(@"launcher viewDidLoad done");
 }
@@ -600,11 +603,10 @@ static BOOL IsGameFolder(NSURL *url)
     if (bounds.width > bounds.height && !self.inputReady) {
         // Enable on the next runloop tick, after this layout pass and
         // any rotation animation frame have settled.
-        __unsafe_unretained typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (weakSelf.view.bounds.size.width >
-                weakSelf.view.bounds.size.height)
-                [weakSelf setInputReady:YES];
+            dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.view.bounds.size.width >
+                self.view.bounds.size.height)
+                [self setInputReady:YES];
         });
     }
 }
@@ -635,19 +637,18 @@ static BOOL IsGameFolder(NSURL *url)
         alertControllerWithTitle:@"창 크기"
                          message:nil
                   preferredStyle:UIAlertControllerStyleActionSheet];
-    __unsafe_unretained typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction
         actionWithTitle:self.fillMode ? @"✓ 화면 비율에 맞게 꽉 채우기"
                                       : @"화면 비율에 맞게 꽉 채우기"
                   style:UIAlertActionStyleDefault
                 handler:^(UIAlertAction *action) {
-                    [weakSelf setFillMode:YES];
+                    [self setFillMode:YES];
                 }]];
     [sheet addAction:[UIAlertAction
         actionWithTitle:self.fillMode ? @"기본 비율" : @"✓ 기본 비율"
                   style:UIAlertActionStyleDefault
                 handler:^(UIAlertAction *action) {
-                    [weakSelf setFillMode:NO];
+                    [self setFillMode:NO];
                 }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"취소"
                                               style:UIAlertActionStyleCancel
