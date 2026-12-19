@@ -496,35 +496,68 @@ def main() -> None:
         "\t\t\t\t\tif (SDL_IsTextInputActive() && this->imeCompositionStr)",
         "two-finger suppress left up",
     )
+    if "amagamiFingerCount == 2" in sdl_app.read_text(encoding="utf-8"):
+        print("already patched two-finger right click")
+    else:
+        replace_once(
+            sdl_app,
+            "\t\t\t\tcase SDL_FINGERDOWN:\n"
+            "\t\t\t\tcase SDL_FINGERUP:\n"
+            "\t\t\t\t{\n"
+            "\t\t\t\t\tswitch (event.tfinger.type)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
+            "\t\t\t\tcase SDL_FINGERDOWN:\n"
+            "\t\t\t\tcase SDL_FINGERUP:\n"
+            "\t\t\t\t{\n"
+            "\t\t\t\t\tif (event.type == SDL_FINGERDOWN)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tamagamiFingerCount++;\n"
+            "\t\t\t\t\t\tif (amagamiFingerCount == 2)\n"
+            "\t\t\t\t\t\t{\n"
+            "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
+            "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));\n"
+            "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));\n"
+            "\t\t\t\t\t\t}\n"
+            "\t\t\t\t\t}\n"
+            "\t\t\t\t\telse if (amagamiFingerCount > 0)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tamagamiFingerCount--;\n"
+            "\t\t\t\t\t}\n"
+            "\t\t\t\t\tswitch (event.tfinger.type)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
+            "two-finger right click",
+        )
+    # KAG's onPrimaryRightClick checks getKeyState(VK_LBUTTON): with the
+    # first finger still down, SDL reports the synthetic left button as
+    # held, so the game enters auto mode instead of opening the rclick
+    # menu. Hide the left button while a two-finger tap is in flight,
+    # and strip ssLeft from the synthesized right-click shift state.
     replace_once(
         sdl_app,
-        "\t\t\t\tcase SDL_FINGERDOWN:\n"
-        "\t\t\t\tcase SDL_FINGERUP:\n"
-        "\t\t\t\t{\n"
-        "\t\t\t\t\tswitch (event.tfinger.type)\n"
-        "\t\t\t\t\t{\n"
-        "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
-        "\t\t\t\tcase SDL_FINGERDOWN:\n"
-        "\t\t\t\tcase SDL_FINGERUP:\n"
-        "\t\t\t\t{\n"
-        "\t\t\t\t\tif (event.type == SDL_FINGERDOWN)\n"
-        "\t\t\t\t\t{\n"
-        "\t\t\t\t\t\tamagamiFingerCount++;\n"
-        "\t\t\t\t\t\tif (amagamiFingerCount == 2)\n"
-        "\t\t\t\t\t\t{\n"
         "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
         "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));\n"
-        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));\n"
-        "\t\t\t\t\t\t}\n"
-        "\t\t\t\t\t}\n"
-        "\t\t\t\t\telse if (amagamiFingerCount > 0)\n"
-        "\t\t\t\t\t{\n"
-        "\t\t\t\t\t\tamagamiFingerCount--;\n"
-        "\t\t\t\t\t}\n"
-        "\t\t\t\t\tswitch (event.tfinger.type)\n"
-        "\t\t\t\t\t{\n"
-        "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
-        "two-finger right click",
+        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));",
+        "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
+        "\t\t\t\t\t\t\tTVPAddLog(ttstr(\"amagami two-finger right click\"));\n"
+        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
+        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));",
+        "two-finger right click shift state",
+    )
+    replace_once(
+        sdl_app,
+        "bool TVPGetKeyMouseAsyncState(tjs_uint keycode, bool getcurrent)\n"
+        "{\n"
+        "\tif (keycode >= VK_LBUTTON && keycode <= VK_XBUTTON2 && keycode != VK_CANCEL)",
+        "bool TVPGetKeyMouseAsyncState(tjs_uint keycode, bool getcurrent)\n"
+        "{\n"
+        "\tif (keycode == VK_LBUTTON && amagamiSuppressLeftUp)\n"
+        "\t{\n"
+        "\t\treturn false;\n"
+        "\t}\n"
+        "\tif (keycode >= VK_LBUTTON && keycode <= VK_XBUTTON2 && keycode != VK_CANCEL)",
+        "two-finger hide left button state",
     )
 
 
