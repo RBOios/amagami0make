@@ -413,6 +413,44 @@ def main() -> None:
             shutil.copy(item, bg_dst / item.name)
         print("patched launcher background")
 
+    # 6c. Launch storyboard. Without UILaunchStoryboardName iOS treats
+    #     the app as a legacy portrait app: it launches portrait even
+    #     though UISupportedInterfaceOrientations is landscape-only,
+    #     then visibly rotates once the launcher window appears, and
+    #     taps during that rotation are swallowed. A (black) launch
+    #     storyboard makes the system start in landscape directly.
+    #     The file itself rides along with the ios-shell copytree in
+    #     section 3; here it only needs to join the target resources
+    #     and be named in Info.plist.
+    cmake_text = cmake.read_text(encoding="utf-8")
+    if "# Amagami launch storyboard" in cmake_text:
+        print("already patched CMakeLists launch storyboard")
+    else:
+        with cmake.open("a", encoding="utf-8") as f:
+            f.write(
+                "\n# Amagami launch storyboard\n"
+                "if(IOS)\n"
+                "    target_sources(krkrsdl2 PRIVATE "
+                "ios-shell/LaunchScreen.storyboard)\n"
+                "    set_property(SOURCE "
+                "ios-shell/LaunchScreen.storyboard PROPERTY "
+                "MACOSX_PACKAGE_LOCATION \"Resources\")\n"
+                "endif()\n"
+            )
+        print("patched CMakeLists launch storyboard")
+    if "<key>UILaunchStoryboardName</key>" in plist.read_text(
+            encoding="utf-8"):
+        print("already patched Info.plist launch storyboard")
+    else:
+        replace_once(
+            plist,
+            "\t<key>UIRequiresFullScreen</key>",
+            "\t<key>UILaunchStoryboardName</key>\n"
+            "\t<string>LaunchScreen</string>\n"
+            "\t<key>UIRequiresFullScreen</key>",
+            "Info.plist launch storyboard",
+        )
+
     # 7. Tolerate auto paths without a trailing delimiter.
     storage_intf = engine / "external/krkrz/base/StorageIntf.cpp"
     replace_once(
