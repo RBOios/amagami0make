@@ -372,6 +372,8 @@ static BOOL IsGameFolder(NSURL *url)
 @property (nonatomic, assign) BOOL inputReady;
 @property (nonatomic, assign) BOOL pendingStart;
 @property (nonatomic, assign) BOOL pendingPick;
+@property (nonatomic, assign) BOOL transitioning;
+@property (nonatomic, assign) BOOL revealed;
 @end
 
 @implementation AmagamiLauncherViewController
@@ -379,6 +381,16 @@ static BOOL IsGameFolder(NSURL *url)
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations
 {
     return UIInterfaceOrientationMaskLandscape;
+}
+
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation
+{
+    return UIInterfaceOrientationLandscapeRight;
+}
+
+- (BOOL)shouldAutorotate
+{
+    return YES;
 }
 
 - (void)setInputReady:(BOOL)ready
@@ -391,6 +403,15 @@ static BOOL IsGameFolder(NSURL *url)
     self.startButton.enabled = ready;
     self.pickButton.enabled = ready;
     if (ready) {
+        // The launcher stays hidden behind the black window until
+        // rotation has finished, so the user never sees it swing
+        // from portrait to landscape and never taps mid-animation.
+        if (!self.revealed) {
+            self.revealed = YES;
+            [UIView animateWithDuration:0.15 animations:^{
+                self.view.alpha = 1.0;
+            }];
+        }
         ShellLog(@"launcher input ready");
         if (self.pendingStart) { self.pendingStart = NO; [self startGame]; }
         else if (self.pendingPick) { self.pendingPick = NO; [self pickFolder]; }
@@ -402,11 +423,47 @@ static BOOL IsGameFolder(NSURL *url)
 {
     [super viewWillTransitionToSize:size
           withTransitionCoordinator:coordinator];
+    // Bounds already report the landscape size at the START of the
+    // rotation animation, so layout alone must not enable input:
+    // taps landing mid-animation are swallowed (first tap only
+    // flickers). Wait for the transition to actually finish.
+    self.transitioning = YES;
     [self setInputReady:NO];
     [coordinator animateAlongsideTransition:nil
                                  completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
-        [self setInputReady:YES];
+        self.transitioning = NO;
+        CGSize now = self.view.bounds.size;
+        ShellLog([NSString stringWithFormat:
+            @"launcher transition done %.0fx%.0f", now.width, now.height]);
+        if (now.width > now.height)
+            [self setInputReady:YES];
     }];
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    CGSize now = self.view.bounds.size;
+    ShellLog([NSString stringWithFormat:
+        @"launcher appeared %.0fx%.0f", now.width, now.height]);
+    if (now.width > now.height) return;
+    // Still portrait: ask the scene to rotate to landscape now,
+    // while the launcher is still hidden behind black.
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];
+    UIWindowScene *scene = self.view.window.windowScene;
+    if (@available(iOS 16.0, *)) {
+        if (scene) {
+            UIWindowSceneGeometryPreferencesIOS *prefs =
+                [[UIWindowSceneGeometryPreferencesIOS alloc]
+                    initWithInterfaceOrientations:
+                        UIInterfaceOrientationMaskLandscape];
+            [scene requestGeometryUpdateWithPreferences:prefs
+                                           errorHandler:^(NSError *error) {
+                ShellLog([NSString stringWithFormat:
+                    @"geometry update failed: %@", error]);
+            }];
+        }
+    }
 }
 
 - (void)viewDidLoad
@@ -414,6 +471,9 @@ static BOOL IsGameFolder(NSURL *url)
     [super viewDidLoad];
     ShellLog(@"launcher viewDidLoad start");
     self.view.backgroundColor = UIColor.blackColor;
+    // Hidden until landscape + input ready (see setInputReady:);
+    // the shell window behind is black, matching the launch screen.
+    self.view.alpha = 0.0;
     UIImage *art = [UIImage imageNamed:@"LauncherBackground"];
     UIImageView *bgFill = [[UIImageView alloc] initWithImage:art];
     bgFill.contentMode = UIViewContentModeScaleAspectFill;
@@ -490,10 +550,26 @@ static BOOL IsGameFolder(NSURL *url)
     // flickers). Keep buttons disabled until the view is landscape,
     // with a timer fallback so input can never stay locked.
     [self setInputReady:NO];
+    // Normal path: landscape layout (no transition) or transition
+    // completion enables input and reveals the launcher. This timer
+    // only covers a launch that is already landscape but somehow
+    // missed the layout hook; it must not fire mid-rotation.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                  (int64_t)(1.2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        [self setInputReady:YES];
+        CGSize now = self.view.bounds.size;
+        if (!self.transitioning && now.width > now.height)
+            [self setInputReady:YES];
+    });
+    // Failsafe: never leave a black, input-locked launcher.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(2.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!self.inputReady) {
+            ShellLog(@"launcher input ready (failsafe)");
+            self.transitioning = NO;
+            [self setInputReady:YES];
+        }
     });
     ShellLog(@"launcher viewDidLoad done");
 }
@@ -570,12 +646,16 @@ static BOOL IsGameFolder(NSURL *url)
     CGFloat labelX = CGRectGetMidX(yellow) - labelW / 2.0;
     labelX = MAX(margin, MIN(labelX, bounds.width - margin - labelW));
     self.folderLabel.frame = CGRectMake(labelX, labelY, labelW, 26.0);
-    if (bounds.width > bounds.height && !self.inputReady) {
-        // Enable on the next runloop tick, after this layout pass and
-        // any rotation animation frame have settled.
-            dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.view.bounds.size.width >
-                self.view.bounds.size.height)
+    if (bounds.width > bounds.height && !self.inputReady &&
+        !self.transitioning) {
+        // Enable on the next runloop tick, after this layout pass
+        // has settled. During a rotation animation bounds are
+        // already landscape, but transitioning blocks this path;
+        // the transition completion enables input instead.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!self.transitioning &&
+                self.view.bounds.size.width >
+                    self.view.bounds.size.height)
                 [self setInputReady:YES];
         });
     }
