@@ -96,9 +96,12 @@ def main() -> None:
 
     # 4. Bundle identity (appears in both iOS and macOS property blocks).
     text = cmake.read_text(encoding="utf-8")
-    if text.count("pw.uyjulian.krkrsdl2") < 1 and "com.rboios.amagami0make" not in text:
+    if (text.count("pw.uyjulian.krkrsdl2") < 1
+            and "com.rboios.amagami0make" not in text
+            and "com.amagami0make" not in text):
         raise SystemExit("patch failed (bundle id): not found")
-    text = text.replace("pw.uyjulian.krkrsdl2", "com.rboios.amagami0make")
+    text = text.replace("pw.uyjulian.krkrsdl2", "com.amagami0make")
+    text = text.replace("com.rboios.amagami0make", "com.amagami0make")
     text = text.replace('MACOSX_BUNDLE_BUNDLE_NAME "Kirikiri SDL2"',
                         'MACOSX_BUNDLE_BUNDLE_NAME "Amagami0make"')
     cmake.write_text(text, encoding="utf-8")
