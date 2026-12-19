@@ -383,6 +383,7 @@ static BOOL IsGameFolder(NSURL *url)
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    ShellLog(@"launcher viewDidLoad start");
     self.view.backgroundColor = UIColor.blackColor;
     UIImage *art = [UIImage imageNamed:@"LauncherBackground"];
     UIImageView *bgFill = [[UIImageView alloc] initWithImage:art];
@@ -461,6 +462,7 @@ static BOOL IsGameFolder(NSURL *url)
     [self.view addSubview:self.sizeButton];
 
     [self refreshFolderUI];
+    ShellLog(@"launcher viewDidLoad done");
 }
 
 - (void)refreshFolderUI
@@ -484,6 +486,12 @@ static BOOL IsGameFolder(NSURL *url)
 - (void)viewDidLayoutSubviews
 {
     [super viewDidLayoutSubviews];
+    // Layout can run before viewDidLoad finishes creating subviews;
+    // measuring the folder label then would put a nil font into the
+    // attributes dictionary and crash.
+    if (!self.pickButton || !self.folderLabel || !self.startButton ||
+        !self.sizeButton || !self.bgView)
+        return;
     BOOL phone = UIDevice.currentDevice.userInterfaceIdiom ==
                  UIUserInterfaceIdiomPhone;
     CGFloat artW = 800.0;
@@ -532,9 +540,11 @@ static BOOL IsGameFolder(NSURL *url)
         CGRectGetMaxX(self.startButton.frame) + 8.0,
         CGRectGetMinY(self.startButton.frame), 76.0, 40.0);
     // Folder label hugs its text; long names truncate with an ellipsis.
+    UIFont *labelFont = self.folderLabel.font
+        ?: [UIFont systemFontOfSize:16];
     CGFloat textW = [self.folderLabel.text ?: @""
-        sizeWithAttributes:@{NSFontAttributeName: self.folderLabel.font}].width;
-    CGFloat labelW = MIN(textW + 24.0, MIN(bounds.width - 32.0, 420.0));
+        sizeWithAttributes:@{NSFontAttributeName: labelFont}].width;
+    CGFloat labelW = MAX(0.0, MIN(textW + 24.0, MIN(bounds.width - 32.0, 420.0)));
     CGFloat labelY = phone
         ? CGRectGetMinY(self.startButton.frame) - 36.0
         : CGRectGetMaxY(yellow) + 10.0;
@@ -554,7 +564,10 @@ static BOOL IsGameFolder(NSURL *url)
 
 - (void)setFillMode:(BOOL)fill
 {
-    self.fillMode = fill;
+    // Must assign the ivar directly: self.fillMode = fill here would
+    // re-enter this setter forever (stack overflow at launch, since
+    // viewDidLoad assigns fillMode from NSUserDefaults).
+    _fillMode = fill;
     [[NSUserDefaults standardUserDefaults] setBool:self.fillMode
                                             forKey:@"AmagamiLauncherFillMode"];
     [self applyFillMode];
@@ -683,6 +696,7 @@ static NSURL *ResolveGameFolder(void)
     AmagamiLauncherViewController *launcher =
         [[AmagamiLauncherViewController alloc] init];
     launcher.folderURL = initial;
+    ShellLog(@"launcher created");
     gShellWindow.rootViewController = launcher;
     gShellWindow.windowLevel = UIWindowLevelAlert - 1;
     gShellWindow.backgroundColor = UIColor.blackColor;
