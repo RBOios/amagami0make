@@ -166,6 +166,30 @@ def main() -> None:
         "entrypoint exception log",
     )
 
+    # iOS exit: SDL_main runs inside UIApplicationMain, so returning from it
+    # leaves the app alive on a black screen after the game quits (main loop
+    # ended, window closed). Exit the process explicitly once cleanup is done.
+    # This is a sideloaded game shell, not an App Store app, so exit() here is
+    # the intended "game over" behaviour, matching TVPTerminateSync.
+    replace_once(
+        entry,
+        "#include <exception>\n#if defined(__APPLE__)\n#include \"AmagamiShell.h\"",
+        "#include <exception>\n#include <cstdlib>\n#if defined(__APPLE__)\n#include \"AmagamiShell.h\"",
+        "entrypoint cstdlib include",
+    )
+    replace_once(
+        entry,
+        "\t\tkrkrsdl2_cleanup();\n#endif\n\t}\n\tcatch (const std::exception &e)",
+        "\t\tkrkrsdl2_cleanup();\n#endif\n"
+        "#if defined(__APPLE__)\n"
+        '\t\tfprintf(stderr, "[engine] exiting process\\n");\n'
+        "\t\tfflush(stderr);\n"
+        "\t\texit(TVPTerminateCode);\n"
+        "#endif\n"
+        "\t}\n\tcatch (const std::exception &e)",
+        "entrypoint exit after main loop",
+    )
+
     # Application exception diagnostics.
     app_cpp = engine / "src/core/environ/sdl2/Application.cpp"
     replace_once(
