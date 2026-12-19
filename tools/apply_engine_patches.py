@@ -887,32 +887,179 @@ def main() -> None:
         "two-finger hide left button state",
     )
 
-    # 8f. Flush a held left down once the two-finger window expires
-    #     (long press / skip while held).
-    replace_once(
+    # 8f. Long-press check in sdl_process_events. This replaces
+    #     the old flush-at-250ms behaviour: the held left down is
+    #     kept for the full 3s long-press window, then cancelled
+    #     (release swallowed, so letting go neither advances
+    #     dialogue nor clicks whatever the rclick menu put under
+    #     the finger; the menu stays up after release). The wake
+    #     timer is armed/cancelled here rather than in the touch
+    #     handlers so no insertion lands inside the 8a/8c/8d
+    #     replace_any blocks (that would break cached re-apply).
+    replace_any(
         sdl_app,
-        "void sdl_process_events()\n"
-        "{\n"
-        "\tif (!SDL_WasInit(SDL_INIT_EVENTS))\n"
-        "\t{\n"
-        "\t\treturn;\n"
-        "\t}\n",
+        [
+            # cached engine, build #48-#52 form (flush at 250ms)
+            "void sdl_process_events()\n"
+            "{\n"
+            "\tif (!SDL_WasInit(SDL_INIT_EVENTS))\n"
+            "\t{\n"
+            "\t\treturn;\n"
+            "\t}\n"
+            "\tif (amagamiHeldLeftDown && _currentWindowWindow &&\n"
+            "\t\tSDL_GetTicks() - amagamiHeldLeftDownTick >=\n"
+            "\t\t\tamagamiTwoFingerWindowMs)\n"
+            "\t{\n"
+            "\t\t_currentWindowWindow->AmagamiFlushHeldLeftDown();\n"
+            "\t}\n",
+            # pristine
+            "void sdl_process_events()\n"
+            "{\n"
+            "\tif (!SDL_WasInit(SDL_INIT_EVENTS))\n"
+            "\t{\n"
+            "\t\treturn;\n"
+            "\t}\n",
+        ],
         "void sdl_process_events()\n"
         "{\n"
         "\tif (!SDL_WasInit(SDL_INIT_EVENTS))\n"
         "\t{\n"
         "\t\treturn;\n"
         "\t}\n"
-        "\tif (amagamiHeldLeftDown && _currentWindowWindow &&\n"
-        "\t\tSDL_GetTicks() - amagamiHeldLeftDownTick >=\n"
-        "\t\t\tamagamiTwoFingerWindowMs)\n"
+        "\tif (amagamiHeldLeftDown && _currentWindowWindow)\n"
         "\t{\n"
-        "\t\t_currentWindowWindow->AmagamiFlushHeldLeftDown();\n"
+        "\t\tif (!amagamiLongPressTimerArmed ||\n"
+        "\t\t\tamagamiLongPressTimerTick != amagamiHeldLeftDownTick)\n"
+        "\t\t{\n"
+        "\t\t\tif (amagamiLongPressTimer)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tSDL_RemoveTimer(amagamiLongPressTimer);\n"
+        "\t\t\t}\n"
+        "\t\t\tUint32 elapsed =\n"
+        "\t\t\t\tSDL_GetTicks() - amagamiHeldLeftDownTick;\n"
+        "\t\t\tamagamiLongPressTimer = SDL_AddTimer(\n"
+        "\t\t\t\telapsed < amagamiLongPressMs\n"
+        "\t\t\t\t\t? amagamiLongPressMs - elapsed : 1,\n"
+        "\t\t\t\tAmagamiLongPressWake, nullptr);\n"
+        "\t\t\tamagamiLongPressTimerArmed = true;\n"
+        "\t\t\tamagamiLongPressTimerTick = amagamiHeldLeftDownTick;\n"
+        "\t\t}\n"
+        "\t\tif (amagamiFingerCount == 1 &&\n"
+        "\t\t\tSDL_GetTicks() - amagamiHeldLeftDownTick >=\n"
+        "\t\t\t\tamagamiLongPressMs)\n"
+        "\t\t{\n"
+        "\t\t\tamagamiHeldLeftDown = false;\n"
+        "\t\t\tamagamiSuppressLeftUp = true;\n"
+        "\t\t\tTVPAddLog(ttstr(\"amagami long-press right click\"));\n"
+        "\t\t\t_currentWindowWindow->AmagamiPostLongPressRightClick();\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\telse if (amagamiLongPressTimerArmed)\n"
+        "\t{\n"
+        "\t\tif (amagamiLongPressTimer)\n"
+        "\t\t{\n"
+        "\t\t\tSDL_RemoveTimer(amagamiLongPressTimer);\n"
+        "\t\t\tamagamiLongPressTimer = 0;\n"
+        "\t\t}\n"
+        "\t\tamagamiLongPressTimerArmed = false;\n"
         "\t}\n",
-        "two-finger held flush timer",
+        "long-press fire",
     )
 
-    # 8g. SDL's launch-screen controller reports all orientations
+    # 8g. One-finger long press (3s) -> game rclick menu. The held
+    #     left down is withheld for the whole window (see 8f), so
+    #     holding neither advances dialogue (left-down) nor skips
+    #     (VK_LBUTTON is hidden while held, see 8e). A second finger
+    #     at any point still cancels the held down and opens the
+    #     integrated menu (8d); dragging past a small threshold
+    #     flushes the left down and cancels the long press (8h).
+    #     The long-press right click carries ssAlt so the script
+    #     overlay can tell it apart from the two-finger right
+    #     click: ssAlt opens the game's own rclick menu, plain
+    #     opens the integrated menu.
+    #     NOTE: keep these insertions out of the 8a/8c/8d
+    #     replace_any blocks; inserting inside their `new` text
+    #     breaks cached-engine re-application (no variant matches
+    #     the already-patched form). Timer arming/cancelling is
+    #     therefore done from sdl_process_events (8i), not from
+    #     the touch handlers.
+    replace_once(
+        sdl_app,
+        "\tvoid AmagamiFlushHeldLeftDown();\n",
+        "\tvoid AmagamiFlushHeldLeftDown();\n"
+        "\tvoid AmagamiPostLongPressRightClick();\n",
+        "long-press declaration",
+    )
+    replace_once(
+        sdl_app,
+        "void sdl_process_events()\n"
+        "{\n",
+        "// One-finger hold time that opens the game rclick menu.\n"
+        "static const Uint32 amagamiLongPressMs = 3000;\n"
+        "static SDL_TimerID amagamiLongPressTimer = 0;\n"
+        "static bool amagamiLongPressTimerArmed = false;\n"
+        "static Uint32 amagamiLongPressTimerTick = 0;\n"
+        "// The main loop blocks in SDL_WaitEvent while idle at a\n"
+        "// click wait, so a still finger produces no events to\n"
+        "// notice the 3s mark with. This timer just wakes the loop;\n"
+        "// sdl_process_events does the actual long-press check.\n"
+        "static Uint32 SDLCALL AmagamiLongPressWake(Uint32 interval, void *param)\n"
+        "{\n"
+        "\tSDL_Event event;\n"
+        "\tSDL_zero(event);\n"
+        "\tevent.type = SDL_USEREVENT;\n"
+        "\tSDL_PushEvent(&event);\n"
+        "\treturn 0;\n"
+        "}\n\n"
+        "void TVPWindowWindow::AmagamiPostLongPressRightClick()\n"
+        "{\n"
+        "\tif (!this->TJSNativeInstance)\n"
+        "\t{\n"
+        "\t\treturn;\n"
+        "\t}\n"
+        "\t// ssAlt marks this as the long-press (game rclick menu)\n"
+        "\t// right click, as opposed to the plain two-finger\n"
+        "\t// (integrated menu) right click.\n"
+        "\ttjs_uint32 s = (amagamiHeldLeftShift & ~ssLeft) | ssAlt;\n"
+        "\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, amagamiHeldLeftX, amagamiHeldLeftY, tTVPMouseButton::mbRight, s));\n"
+        "\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, amagamiHeldLeftX, amagamiHeldLeftY, tTVPMouseButton::mbRight, s));\n"
+        "}\n\n"
+        "void sdl_process_events()\n"
+        "{\n",
+        "long-press state and post",
+    )
+
+    # 8h. Dragging cancels the long press: flush the held left down
+    #     so drag/hover behaviour is unchanged, and the hold no
+    #     longer counts toward the 3s menu.
+    replace_once(
+        sdl_app,
+        "\t\t\t\tcase SDL_MOUSEMOTION:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tthis->RestoreMouseCursor();\n"
+        "\t\t\t\t\tthis->lastMouseX = event.motion.x;\n"
+        "\t\t\t\t\tthis->lastMouseY = event.motion.y;\n"
+        "\t\t\t\t\tthis->TranslateWindowToDrawArea(this->lastMouseX, this->lastMouseY);\n",
+        "\t\t\t\tcase SDL_MOUSEMOTION:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tthis->RestoreMouseCursor();\n"
+        "\t\t\t\t\tthis->lastMouseX = event.motion.x;\n"
+        "\t\t\t\t\tthis->lastMouseY = event.motion.y;\n"
+        "\t\t\t\t\tthis->TranslateWindowToDrawArea(this->lastMouseX, this->lastMouseY);\n"
+        "\t\t\t\t\tif (amagamiHeldLeftDown &&\n"
+        "\t\t\t\t\t\tevent.motion.which == SDL_TOUCH_MOUSEID)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tint dx = this->lastMouseX - amagamiHeldLeftX;\n"
+        "\t\t\t\t\t\tint dy = this->lastMouseY - amagamiHeldLeftY;\n"
+        "\t\t\t\t\t\tif (dx * dx + dy * dy > 24 * 24)\n"
+        "\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\tthis->AmagamiFlushHeldLeftDown();\n"
+        "\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t}\n",
+        "long-press drag cancel",
+    )
+
+    # 8i. SDL's launch-screen controller reports all orientations
     #     and refuses autorotation, so the app starts portrait and
     #     visibly rotates when the landscape launcher window appears
     #     (build #47: launcher itself already appeared landscape,
