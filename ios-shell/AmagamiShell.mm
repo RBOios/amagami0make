@@ -344,6 +344,10 @@ static NSString *MenuItemStubPrefix(void)
     "\n"
     "\tfunction closeMenu()\n"
     "\t{\n"
+    "\t\t// Stamp the toggle guard so the duplicate right-click\n"
+    "\t\t// route (window vs hit layer) cannot reopen the menu\n"
+    "\t\t// the other route just closed.\n"
+    "\t\tglobal.__amagamiMenuToggleTick = System.getTickCount();\n"
     "\t\tvisible = false;\n"
     "\t\trefreshTimer.enabled = false;\n"
     "\t\tconfirmItem = void;\n"
@@ -359,12 +363,23 @@ static NSString *MenuItemStubPrefix(void)
     "\t\tdraw();\n"
     "\t}\n"
     "\n"
+    "\tfunction fitText(text, maxW)\n"
+    "\t{\n"
+    "\t\tvar t = string text;\n"
+    "\t\tif(font.getTextWidth(t) <= maxW) return t;\n"
+    "\t\twhile(t.length > 0 &&\n"
+    "\t\t\tfont.getTextWidth(t + \"…\") > maxW)\n"
+    "\t\t\tt = t.substring(0, t.length - 1);\n"
+    "\t\treturn t + \"…\";\n"
+    "\t}\n"
+    "\n"
     "\tfunction draw()\n"
     "\t{\n"
     "\t\tfillRect(0, 0, 800, 600, 0x99000000);\n"
     "\t\tfillRect(panelX, panelY, panelW, panelH, 0xf21c1c22);\n"
     "\t\tfillRect(panelX, panelY, panelW, headH, 0xff2e2e3a);\n"
-    "\t\tdrawText(panelX + 20, panelY + 10, title, 0xffffff, 255, true);\n"
+    "\t\tdrawText(panelX + 20, panelY + 10,\n"
+    "\t\t\tfitText(title, panelW - 40), 0xffffff, 255, true);\n"
     "\t\tvar rows = pageRows();\n"
     "\t\tfor(var i = 0; i < rows; i++)\n"
     "\t\t{\n"
@@ -375,7 +390,8 @@ static NSString *MenuItemStubPrefix(void)
     "\t\t\tif(it.header)\n"
     "\t\t\t{\n"
     "\t\t\t\tfillRect(panelX, y, panelW, rowH, 0xff333344);\n"
-    "\t\t\t\tdrawText(panelX + 16, y + 8, it.caption,\n"
+    "\t\t\t\tdrawText(panelX + 16, y + 8,\n"
+    "\t\t\t\t\tfitText(it.caption, panelW - 32),\n"
     "\t\t\t\t\t0xffd76a, 255, true);\n"
     "\t\t\t}\n"
     "\t\t\telse if(it.caption == \"-\")\n"
@@ -390,7 +406,8 @@ static NSString *MenuItemStubPrefix(void)
     "\t\t\t\tvar col = it.enabled ? 0xffffff : 0x777788;\n"
     "\t\t\t\tvar cap = (it.checked ? \"* \" : \"   \") + it.caption +\n"
     "\t\t\t\t\t(it.hasChildren ? \"  >\" : \"\");\n"
-    "\t\t\t\tdrawText(panelX + 20, y + 8, cap, col, 255, true);\n"
+    "\t\t\t\tdrawText(panelX + 20, y + 8,\n"
+    "\t\t\t\t\tfitText(cap, panelW - 40), col, 255, true);\n"
     "\t\t\t}\n"
     "\t\t}\n"
     "\t\tvar fy = panelY + panelH - footH;\n"
@@ -502,6 +519,50 @@ static NSString *MenuItemStubPrefix(void)
     "\t\t\titems = prev2.items;\n"
     "\t\t\tscroll = prev2.scroll;\n"
     "\t\t\tdraw();\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tif(it.action == \"exitYes\")\n"
+    "\t\t{\n"
+    "\t\t\tcloseMenu();\n"
+    "\t\t\t// shutdown() skips the askOnClose modal Window\n"
+    "\t\t\t// (myaskYesNo), which cannot be created on iOS:\n"
+    "\t\t\t// only one SDL window per display.\n"
+    "\t\t\tDebug.message(\"[amagami] exit confirmed\");\n"
+    "\t\t\twin.shutdown();\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tif(it.item !== void &&\n"
+    "\t\t\ttypeof win.exitMenuItem != \"undefined\" &&\n"
+    "\t\t\tit.item === win.exitMenuItem)\n"
+    "\t\t{\n"
+    "\t\t\tstack.add(%[title: title, items: items, scroll: scroll]);\n"
+    "\t\t\tshowItems(\"종료 확인\", [\n"
+    "\t\t\t\t%[caption: \"종료하시겠습니까？\",\n"
+    "\t\t\t\t\titem: void, enabled: false, checked: false,\n"
+    "\t\t\t\t\thasChildren: false, header: true, action: \"\"],\n"
+    "\t\t\t\t%[caption: \"예\", item: void, enabled: true,\n"
+    "\t\t\t\t\tchecked: false, hasChildren: false,\n"
+    "\t\t\t\t\theader: false, action: \"exitYes\"],\n"
+    "\t\t\t\t%[caption: \"아니오\", item: void, enabled: true,\n"
+    "\t\t\t\t\tchecked: false, hasChildren: false,\n"
+    "\t\t\t\t\theader: false, action: \"confirmNo\"]\n"
+    "\t\t\t]);\n"
+    "\t\t\treturn;\n"
+    "\t\t}\n"
+    "\t\tif(it.item !== void &&\n"
+    "\t\t\t((typeof win.helpAboutMenuItem != \"undefined\" &&\n"
+    "\t\t\t\tit.item === win.helpAboutMenuItem) ||\n"
+    "\t\t\t (typeof win.chChangeFontMenuItem != \"undefined\" &&\n"
+    "\t\t\t\tit.item === win.chChangeFontMenuItem)))\n"
+    "\t\t{\n"
+    "\t\t\t// About/font dialogs are separate Windows too;\n"
+    "\t\t\t// show a note in-menu instead of crashing.\n"
+    "\t\t\tstack.add(%[title: title, items: items, scroll: scroll]);\n"
+    "\t\t\tshowItems(it.caption, [\n"
+    "\t\t\t\t%[caption: \"아마가미 조금 오마케극장 iOS\",\n"
+    "\t\t\t\t\titem: void, enabled: false, checked: false,\n"
+    "\t\t\t\t\thasChildren: false, header: true, action: \"\"]\n"
+    "\t\t\t]);\n"
     "\t\t\treturn;\n"
     "\t\t}\n"
     "\t\tif(it.item !== void &&\n"
@@ -619,6 +680,16 @@ static NSString *MenuItemStubPrefix(void)
     "\t\tglobal.__amagamiBypassMenu = false;\n"
     "\t\treturn false;\n"
     "\t}\n"
+    "\t// The same right click now arrives twice: once via the\n"
+    "\t// window onMouseDown overlay (hit-test independent, so it\n"
+    "\t// works over flashback/effect layers and during any\n"
+    "\t// dialogue) and once via the hit layer forwarding to\n"
+    "\t// onPrimaryRightClick. Swallow the duplicate.\n"
+    "\tvar now = System.getTickCount();\n"
+    "\tif(typeof global.__amagamiMenuToggleTick != \"undefined\" &&\n"
+    "\t\tnow - global.__amagamiMenuToggleTick < 300)\n"
+    "\t\treturn true;\n"
+    "\tglobal.__amagamiMenuToggleTick = now;\n"
     "\tif(typeof global.__amagamiMenuLayer == \"undefined\" ||\n"
     "\t\tglobal.__amagamiMenuLayer === void)\n"
     "\t\tglobal.__amagamiMenuLayer = new AmagamiMenuLayer(win);\n"
@@ -696,6 +767,68 @@ static BOOL GenerateOverlay(NSString *gameFolder, NSString *projectPath)
     menus = [MenuItemStubPrefix() stringByAppendingString:menus];
     if (!WriteScript([projectPath stringByAppendingPathComponent:@"system/Menus.tjs"], menus))
         return NO;
+
+    // Window-level right click: the native window posts onMouseDown
+    // for every mouse down before the draw device hit-tests layers,
+    // so routing mbRight here opens the integrated menu in every
+    // state. Layer forwarding alone missed taps landing on plain
+    // effect/flashback layers (white vignette) that never call
+    // onPrimaryRightClick, e.g. flashback scenes and some dialogue.
+    NSString *mainWindow = ExtractXP3Script(xp3, @"system/MainWindow.tjs");
+    if (mainWindow) {
+        mainWindow = [mainWindow stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+        NSString *patched = ReplaceOnce(mainWindow,
+            @"\tfunction onMouseDown(x, y)\n"
+            "\t{\n"
+            "\t\tlastMouseDownX = x;\n"
+            "\t\tlastMouseDownY = y;\n"
+            "\t\tsuper.onMouseDown(...);\n"
+            "\t}\n",
+            @"\tfunction onMouseDown(x, y, button, shift)\n"
+            "\t{\n"
+            "\t\tlastMouseDownX = x;\n"
+            "\t\tlastMouseDownY = y;\n"
+            "\t\tif(button == mbRight &&\n"
+            "\t\t\ttypeof global.__amagamiToggleMenu != \"undefined\")\n"
+            "\t\t\tglobal.__amagamiToggleMenu(this);\n"
+            "\t\tsuper.onMouseDown(...);\n"
+            "\t}\n",
+            @"mainwindow right click menu");
+        if (patched &&
+            WriteScript([projectPath stringByAppendingPathComponent:@"system/MainWindow.tjs"], patched))
+            ShellLog(@"mainwindow overlay generated");
+        else
+            ShellLog(@"mainwindow overlay skipped");
+    } else {
+        ShellLog(@"MainWindow.tjs extract failed, overlay skipped");
+    }
+
+    // myaskYesNo creates a second Window, impossible on iOS
+    // ("Only one window allowed per display"). The integrated menu
+    // asks for confirmation itself before exit/bookmark actions;
+    // remaining callers (rclick menu exit/return-to-menu, keyboard
+    // bookmark) proceed immediately instead of crashing.
+    NSString *yesNo = ExtractXP3Script(xp3, @"system/MyYesNoDialog.tjs");
+    if (yesNo) {
+        yesNo = [yesNo stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+        NSString *patched = ReplaceOnce(yesNo,
+            @"function myaskYesNo(message, caption = \"確認\",sd)\n"
+            "{\n"
+            "\tvar win = new MyYesNoDialogWindow(message, caption,sd);",
+            @"function myaskYesNo(message, caption = \"確認\",sd)\n"
+            "{\n"
+            "\tDebug.message(\"[amagami] myaskYesNo bypass: \" + message);\n"
+            "\treturn true;\n"
+            "\tvar win = new MyYesNoDialogWindow(message, caption,sd);",
+            @"myyesno bypass");
+        if (patched &&
+            WriteScript([projectPath stringByAppendingPathComponent:@"system/MyYesNoDialog.tjs"], patched))
+            ShellLog(@"myyesno overlay generated");
+        else
+            ShellLog(@"myyesno overlay skipped");
+    } else {
+        ShellLog(@"MyYesNoDialog.tjs extract failed, overlay skipped");
+    }
 
     // Two-tap selection for the main-menu guide buttons (the EX character
     // buttons and the left-hand menu buttons in scenario/menu.ks, plus
