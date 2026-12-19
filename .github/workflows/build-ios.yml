@@ -11,6 +11,11 @@ concurrency:
 
 env:
   KRKRSDL2_COMMIT: 16a55558a7ef7b00cf8ba64db13dffdc5af93271
+  # Pin the ccache directory to the cached path (the macOS default can
+  # differ) and compress entries so cache save/restore stays fast.
+  CCACHE_DIR: /Users/runner/.ccache
+  CCACHE_COMPRESS: "1"
+  CCACHE_MAXSIZE: 2G
 
 jobs:
   build-ios:
@@ -20,9 +25,9 @@ jobs:
       - name: 저장소 체크아웃
         uses: actions/checkout@v4
 
-      - name: krkrsdl2 엔진 캐시
+      - name: krkrsdl2 엔진 캐시 복원
         id: engine-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: engine/krkrsdl2
           key: krkrsdl2-${{ env.KRKRSDL2_COMMIT }}-v1
@@ -35,8 +40,8 @@ jobs:
           git checkout "$KRKRSDL2_COMMIT"
           git submodule update --init --recursive --depth 1
 
-      - name: ccache 캐시
-        uses: actions/cache@v4
+      - name: ccache 캐시 복원
+        uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
           key: ccache-ios-${{ github.run_id }}
@@ -55,6 +60,13 @@ jobs:
       # script overlay. See ios-shell/ and tools/apply_engine_patches.py.
       - name: 아마가미 셸 패치 적용
         run: python3 tools/apply_engine_patches.py engine/krkrsdl2 "$GITHUB_WORKSPACE"
+
+      - name: krkrsdl2 엔진 캐시 저장
+        if: steps.engine-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: engine/krkrsdl2
+          key: krkrsdl2-${{ env.KRKRSDL2_COMMIT }}-v1
 
       - name: 빌드 도구 준비
         run: |
@@ -87,26 +99,41 @@ jobs:
       - name: 프로젝트 빌드
         run: |
           set -o pipefail
-          cmake --build build --config Release 2>&1 | tee build.log
+          cmake --build build --config Release --parallel "$(sysctl -n hw.ncpu)" 2>&1 | tee build.log
           ccache --show-stats
+
+      - name: ccache 캐시 저장
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ccache-ios-${{ github.run_id }}
 
       - name: 서명 없는 IPA 패키징
         run: |
           mkdir -p Payload
           cp -R build/Release-iphoneos/krkrsdl2.app Payload/
-          zip -r amagami0make-unsigned.ipa Payload
+          zip -r -q -1 amagami0make-unsigned.ipa Payload
           ls -lh amagami0make-unsigned.ipa
 
       - name: IPA 아티팩트 업로드
+        timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
           name: amagami0make-ios-unsigned
           path: amagami0make-unsigned.ipa
+          compression-level: 0
 
       - name: 빌드 로그 업로드
         if: always()
+        timeout-minutes: 3
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: build-log
           path: build.log
           if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 7
