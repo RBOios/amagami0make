@@ -11,9 +11,30 @@ from pathlib import Path
 
 def replace_once(path: Path, old: str, new: str, what: str) -> None:
     text = path.read_text(encoding="utf-8")
-    if old not in text and new in text:
-        print(f"already patched {what}")
-        return
+    if new in text:
+        # Already applied. This must be checked before looking for
+        # `old`: most patches keep `old` as a substring of `new`
+        # (e.g. the entrypoint shell call keeps the pre-init line),
+        # so searching for `old` first re-applies the patch on every
+        # cached-engine build and duplicates the insertion. That is
+        # how AmagamiShellPrepare ended up called twice per launch
+        # (launcher shown, start tapped, launcher shown again).
+        # The one exception is a patch whose `new` already exists
+        # elsewhere while `old` still needs removing (the obsolete
+        # Window properties guard): there `old` is not part of `new`.
+        if old in new or old not in text:
+            # Collapse duplicates left by older patch-script versions
+            # re-applying to the cached engine.
+            count = text.count(new)
+            if count > 1:
+                first = text.index(new)
+                head = text[:first + len(new)]
+                tail = text[first + len(new):].replace(new, "")
+                path.write_text(head + tail, encoding="utf-8")
+                print(f"deduped {what} ({count} -> 1)")
+            else:
+                print(f"already patched {what}")
+            return
     count = text.count(old)
     if count != 1:
         raise SystemExit(f"patch failed ({what}): {count} matches in {path}")
@@ -21,19 +42,118 @@ def replace_once(path: Path, old: str, new: str, what: str) -> None:
     print(f"patched {what}")
 
 
+def replace_any(path: Path, olds, new: str, what: str) -> None:
+    """Replace the first matching variant (pristine or cached-engine
+    form) with `new`; no-op if `new` is already present exactly once."""
+    text = path.read_text(encoding="utf-8")
+    if new in text:
+        count = text.count(new)
+        if count > 1:
+            first = text.index(new)
+            head = text[:first + len(new)]
+            tail = text[first + len(new):].replace(new, "")
+            path.write_text(head + tail, encoding="utf-8")
+            print(f"deduped {what} ({count} -> 1)")
+        else:
+            print(f"already patched {what}")
+        return
+    for old in olds:
+        if text.count(old) == 1:
+            path.write_text(text.replace(old, new), encoding="utf-8")
+            print(f"patched {what}")
+            return
+    raise SystemExit(f"patch failed ({what}): no variant matched in {path}")
+
+
+def dedupe_consecutive(path: Path, block: str, what: str) -> None:
+    """Collapse consecutive repeats of an insertion block left behind
+    by older patch-script versions re-applying to the cached engine
+    (the anchor+insertion text itself only occurs once, so the
+    generic dedupe in replace_once cannot see these)."""
+    if not path.exists():
+        return
+    text = path.read_text(encoding="utf-8")
+    if block + block not in text:
+        return
+    while block + block in text:
+        text = text.replace(block + block, block)
+    path.write_text(text, encoding="utf-8")
+    print(f"deduped consecutive {what}")
+
+
+def dedupe_keep_first(path: Path, block: str, what: str) -> None:
+    if not path.exists():
+        return
+    text = path.read_text(encoding="utf-8")
+    if text.count(block) <= 1:
+        return
+    first = text.index(block)
+    head = text[:first + len(block)]
+    tail = text[first + len(block):].replace(block, "")
+    path.write_text(head + tail, encoding="utf-8")
+    print(f"deduped {what}")
+
+
 def main() -> None:
     engine = Path(sys.argv[1])
     repo = Path(sys.argv[2])
 
+    # Clean up duplicate insertions from older patch-script versions
+    # before applying anything (cached engine tree).
+    _entry = engine / "src/core/sdl2/SDLEntrypoint.cpp"
+    dedupe_consecutive(
+        _entry,
+        "#if defined(__APPLE__)\n"
+        "\t\tif (AmagamiShellPrepare(&argc, &argv)) return 2;\n"
+        "#endif\n",
+        "entrypoint shell call")
+    dedupe_consecutive(
+        _entry,
+        '#if defined(__APPLE__)\n#include "AmagamiShell.h"\n#endif\n',
+        "entrypoint shell include")
+    for _log in ('\t\tfprintf(stderr, "[engine] init_platform\\n");\n',
+                 '\t\tfprintf(stderr, "[engine] run_main_loop\\n");\n',
+                 '\t\tfprintf(stderr, "[engine] main loop ended\\n");\n'):
+        dedupe_consecutive(_entry, _log, "entrypoint log")
+    dedupe_consecutive(
+        engine / "external/krkrz/base/ScriptMgnIntf.cpp",
+        "\textern iTJSDispatch2 * TVPCreateNativeClass_KAGParser();\n"
+        "\tREGISTER_OBJECT(KAGParser, TVPCreateNativeClass_KAGParser());\n",
+        "KAGParser registration")
+    dedupe_consecutive(
+        engine / "src/core/sound/sdl2/WaveImpl.cpp",
+        "\t\textern void AmagamiRegisterVorbisDecoder();\n"
+        "\t\tAmagamiRegisterVorbisDecoder();\n",
+        "vorbis decoder registration")
+    dedupe_consecutive(
+        _entry,
+        "#include <cstdio>\n#include <exception>\n"
+        "#include <cstdlib>\n"
+        '#if defined(__APPLE__)\n#include "AmagamiShell.h"\n#endif\n',
+        "entrypoint includes")
+    dedupe_keep_first(
+        engine / "src/config/iOSBundleInfo.plist.in",
+        "\t<key>UIFileSharingEnabled</key>\n\t<true/>\n"
+        "\t<key>LSSupportsOpeningDocumentsInPlace</key>\n\t<true/>\n",
+        "Info.plist file sharing")
+    dedupe_consecutive(
+        engine / "src/core/sdl2/SDLApplication.cpp",
+        "static int amagamiFingerCount = 0;\n"
+        "static bool amagamiSuppressLeftUp = false;\n\n",
+        "two-finger state")
+
     # 1. Shell entry point: resolve game folder before engine arg parsing.
     entry = engine / "src/core/sdl2/SDLEntrypoint.cpp"
-    replace_once(
-        entry,
-        '#include "SDLApplication.h"\n#include "SysInitImpl.h"',
-        '#include "SDLApplication.h"\n#include "SysInitImpl.h"\n'
-        '#if defined(__APPLE__)\n#include "AmagamiShell.h"\n#endif',
-        "entrypoint include",
-    )
+    if '#include "AmagamiShell.h"' in entry.read_text(encoding="utf-8"):
+        print("already patched entrypoint include")
+    else:
+        replace_once(
+            entry,
+            '#include "SDLApplication.h"\n#include "SysInitImpl.h"',
+            '#include "SDLApplication.h"\n#include "SysInitImpl.h"\n'
+            '#if defined(__APPLE__)\n#include "AmagamiShell.h"\n#endif',
+            "entrypoint include",
+        )
     replace_once(
         entry,
         "\t\tkrkrsdl2_pre_init_platform();\n",
@@ -109,14 +229,18 @@ def main() -> None:
 
     # 5. File sharing so shell.log is visible in the Files app.
     plist = engine / "src/config/iOSBundleInfo.plist.in"
-    replace_once(
-        plist,
-        "\t<key>UIRequiresFullScreen</key>",
-        "\t<key>UIFileSharingEnabled</key>\n\t<true/>\n"
-        "\t<key>LSSupportsOpeningDocumentsInPlace</key>\n\t<true/>\n"
-        "\t<key>UIRequiresFullScreen</key>",
-        "Info.plist file sharing",
-    )
+    if "<key>UIFileSharingEnabled</key>" in plist.read_text(
+            encoding="utf-8"):
+        print("already patched Info.plist file sharing")
+    else:
+        replace_once(
+            plist,
+            "\t<key>UIRequiresFullScreen</key>",
+            "\t<key>UIFileSharingEnabled</key>\n\t<true/>\n"
+            "\t<key>LSSupportsOpeningDocumentsInPlace</key>\n\t<true/>\n"
+            "\t<key>UIRequiresFullScreen</key>",
+            "Info.plist file sharing",
+        )
 
     replace_once(
         plist,
@@ -136,12 +260,15 @@ def main() -> None:
     )
 
     # Entrypoint diagnostics: log stages and exception type.
-    replace_once(
-        entry,
-        '#include "SysInitImpl.h"',
-        '#include "SysInitImpl.h"\n#include <cstdio>\n#include <exception>',
-        "entrypoint diagnostics include",
-    )
+    if "#include <cstdio>" in entry.read_text(encoding="utf-8"):
+        print("already patched entrypoint diagnostics include")
+    else:
+        replace_once(
+            entry,
+            '#include "SysInitImpl.h"',
+            '#include "SysInitImpl.h"\n#include <cstdio>\n#include <exception>',
+            "entrypoint diagnostics include",
+        )
     replace_once(
         entry,
         "\t\tif (krkrsdl2_init_platform())",
@@ -174,12 +301,15 @@ def main() -> None:
     # ended, window closed). Exit the process explicitly once cleanup is done.
     # This is a sideloaded game shell, not an App Store app, so exit() here is
     # the intended "game over" behaviour, matching TVPTerminateSync.
-    replace_once(
-        entry,
-        "#include <exception>\n#if defined(__APPLE__)\n#include \"AmagamiShell.h\"",
-        "#include <exception>\n#include <cstdlib>\n#if defined(__APPLE__)\n#include \"AmagamiShell.h\"",
-        "entrypoint cstdlib include",
-    )
+    if "#include <cstdlib>" in entry.read_text(encoding="utf-8"):
+        print("already patched entrypoint cstdlib include")
+    else:
+        replace_once(
+            entry,
+            "#include <exception>\n#if defined(__APPLE__)\n#include \"AmagamiShell.h\"",
+            "#include <exception>\n#include <cstdlib>\n#if defined(__APPLE__)\n#include \"AmagamiShell.h\"",
+            "entrypoint cstdlib include",
+        )
     replace_once(
         entry,
         "\t\tkrkrsdl2_cleanup();\n#endif\n\t}\n\tcatch (const std::exception &e)",
@@ -499,52 +629,178 @@ def main() -> None:
     )
 
 
-    # 8. Two-finger tap -> right click (game rclick menu). The first
-    #    finger also generates a synthetic left mouse event via
-    #    SDL_HINT_TOUCH_MOUSE_EVENTS; when a second finger lands, post a
-    #    right down/up and swallow the pending left-button up so the tap
-    #    does not also advance dialogue / click a button.
+    # 8. Two-finger tap -> right click (integrated menu, see the
+    #    Menus.tjs overlay in AmagamiShell.mm).
+    #
+    #    Why the old synthesis never opened anything (build #47 log:
+    #    "amagami two-finger right click" reached the engine, then the
+    #    scenario simply advanced): SDL posts the synthetic left
+    #    mouse-down for the FIRST finger before its SDL_FINGERDOWN,
+    #    and KAG advances dialogue on left mouse-DOWN
+    #    (GraphicLayer.internalOnMouseDown -> onPrimaryClick), which
+    #    also makes inStable false. By the time the second finger
+    #    lands and the right click is synthesized,
+    #    onPrimaryRightClick sees a running conductor and ignores it.
+    #
+    #    Fix: hold the synthetic left mouse-down for a short window.
+    #    The mouse-move (hover / guide text) is still delivered
+    #    immediately. If a second finger lands within the window,
+    #    the held left down is cancelled, its up is swallowed, and a
+    #    right down/up is posted instead. If the finger lifts first,
+    #    down+up are delivered together on release (tap unchanged).
+    #    If the finger stays down past the window (long press), the
+    #    held down is flushed from sdl_process_events.
     sdl_app = engine / "src/core/sdl2/SDLApplication.cpp"
-    replace_once(
+
+    # 8a. Held-left-down state and flush helper.
+    replace_any(
         sdl_app,
-        "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
-        "\tif (this->isBeingDeleted)",
+        [
+            # pristine
+            "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
+            "\tif (this->isBeingDeleted)",
+            # cached engine, build #33-#47 form
+            "static int amagamiFingerCount = 0;\n"
+            "static bool amagamiSuppressLeftUp = false;\n\n"
+            "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
+            "\t// amagami two-finger right click state above\n"
+            "\tif (this->isBeingDeleted)",
+        ],
         "static int amagamiFingerCount = 0;\n"
-        "static bool amagamiSuppressLeftUp = false;\n\n"
+        "static bool amagamiSuppressLeftUp = false;\n"
+        "static bool amagamiHeldLeftDown = false;\n"
+        "static Uint32 amagamiHeldLeftDownTick = 0;\n"
+        "static int amagamiHeldLeftX = 0;\n"
+        "static int amagamiHeldLeftY = 0;\n"
+        "static tjs_uint32 amagamiHeldLeftShift = 0;\n"
+        "// Window in which a second finger turns the tap into a\n"
+        "// two-finger (right-click) tap instead of a left click.\n"
+        "static const Uint32 amagamiTwoFingerWindowMs = 250;\n\n"
+        "void TVPWindowWindow::AmagamiFlushHeldLeftDown()\n"
+        "{\n"
+        "\tif (!amagamiHeldLeftDown)\n"
+        "\t{\n"
+        "\t\treturn;\n"
+        "\t}\n"
+        "\tamagamiHeldLeftDown = false;\n"
+        "\tif (this->TJSNativeInstance)\n"
+        "\t{\n"
+        "\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, amagamiHeldLeftX, amagamiHeldLeftY, tTVPMouseButton::mbLeft, amagamiHeldLeftShift));\n"
+        "\t}\n"
+        "}\n\n"
         "bool TVPWindowWindow::window_receive_event_input(SDL_Event event)\n{\n"
         "\t// amagami two-finger right click state above\n"
         "\tif (this->isBeingDeleted)",
-        "two-finger state",
+        "two-finger held state",
     )
+
+    # 8b. Flush method declaration on the window class.
     replace_once(
         sdl_app,
+        "\tvoid TranslateWindowToDrawArea(int &x, int &y);\n",
+        "\tvoid TranslateWindowToDrawArea(int &x, int &y);\n"
+        "\tvoid AmagamiFlushHeldLeftDown();\n",
+        "two-finger flush declaration",
+    )
+
+    # 8c. Hold the synthetic left down; flush it before the matching
+    #     up; swallow the up after a two-finger tap.
+    replace_any(
+        sdl_app,
+        [
+            # pristine
+            "\t\t\t\tcase SDL_MOUSEBUTTONDOWN:\n"
+            "\t\t\t\tcase SDL_MOUSEBUTTONUP:\n"
+            "\t\t\t\t{\n"
+            "\t\t\t\t\tif (SDL_IsTextInputActive() && this->imeCompositionStr)",
+            # cached engine, build #33-#47 form
+            "\t\t\t\tcase SDL_MOUSEBUTTONDOWN:\n"
+            "\t\t\t\tcase SDL_MOUSEBUTTONUP:\n"
+            "\t\t\t\t{\n"
+            "\t\t\t\t\tif (event.type == SDL_MOUSEBUTTONUP && amagamiSuppressLeftUp &&\n"
+            "\t\t\t\t\t\tevent.button.button == SDL_BUTTON_LEFT)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tamagamiSuppressLeftUp = false;\n"
+            "\t\t\t\t\t\treturn true;\n"
+            "\t\t\t\t\t}\n"
+            "\t\t\t\t\tif (SDL_IsTextInputActive() && this->imeCompositionStr)",
+        ],
         "\t\t\t\tcase SDL_MOUSEBUTTONDOWN:\n"
         "\t\t\t\tcase SDL_MOUSEBUTTONUP:\n"
         "\t\t\t\t{\n"
-        "\t\t\t\t\tif (SDL_IsTextInputActive() && this->imeCompositionStr)",
-        "\t\t\t\tcase SDL_MOUSEBUTTONDOWN:\n"
-        "\t\t\t\tcase SDL_MOUSEBUTTONUP:\n"
-        "\t\t\t\t{\n"
-        "\t\t\t\t\tif (event.type == SDL_MOUSEBUTTONUP && amagamiSuppressLeftUp &&\n"
-        "\t\t\t\t\t\tevent.button.button == SDL_BUTTON_LEFT)\n"
+        "\t\t\t\t\tif (event.button.button == SDL_BUTTON_LEFT &&\n"
+        "\t\t\t\t\t\tevent.button.which == SDL_TOUCH_MOUSEID)\n"
         "\t\t\t\t\t{\n"
-        "\t\t\t\t\t\tamagamiSuppressLeftUp = false;\n"
-        "\t\t\t\t\t\treturn true;\n"
+        "\t\t\t\t\t\tif (event.type == SDL_MOUSEBUTTONDOWN)\n"
+        "\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t// Hold the down: a second finger within\n"
+        "\t\t\t\t\t\t\t// the window makes this a right click,\n"
+        "\t\t\t\t\t\t\t// and KAG would already have advanced\n"
+        "\t\t\t\t\t\t\t// dialogue on this left down. Deliver\n"
+        "\t\t\t\t\t\t\t// the move now so hover/guide text\n"
+        "\t\t\t\t\t\t\t// still appears on the first tap.\n"
+        "\t\t\t\t\t\t\tthis->lastMouseX = event.button.x;\n"
+        "\t\t\t\t\t\t\tthis->lastMouseY = event.button.y;\n"
+        "\t\t\t\t\t\t\tthis->TranslateWindowToDrawArea(this->lastMouseX, this->lastMouseY);\n"
+        "\t\t\t\t\t\t\tamagamiHeldLeftDown = true;\n"
+        "\t\t\t\t\t\t\tamagamiHeldLeftDownTick = SDL_GetTicks();\n"
+        "\t\t\t\t\t\t\tamagamiHeldLeftX = this->lastMouseX;\n"
+        "\t\t\t\t\t\t\tamagamiHeldLeftY = this->lastMouseY;\n"
+        "\t\t\t\t\t\t\tamagamiHeldLeftShift = s;\n"
+        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseMoveInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, s & ~ssLeft));\n"
+        "\t\t\t\t\t\t\treturn true;\n"
+        "\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\tif (amagamiSuppressLeftUp)\n"
+        "\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\tamagamiSuppressLeftUp = false;\n"
+        "\t\t\t\t\t\t\treturn true;\n"
+        "\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t\t// Released inside the window: deliver the\n"
+        "\t\t\t\t\t\t// held down first, then fall through to\n"
+        "\t\t\t\t\t\t// the normal click/up handling below.\n"
+        "\t\t\t\t\t\tthis->AmagamiFlushHeldLeftDown();\n"
         "\t\t\t\t\t}\n"
         "\t\t\t\t\tif (SDL_IsTextInputActive() && this->imeCompositionStr)",
-        "two-finger suppress left up",
+        "two-finger hold left down",
     )
-    if "amagamiFingerCount == 2" in sdl_app.read_text(encoding="utf-8"):
-        print("already patched two-finger right click")
-    else:
-        replace_once(
-            sdl_app,
+
+    # 8d. Second finger cancels the held left down and posts the
+    #     right click. Also fires when the first finger was held
+    #     past the window (down already flushed): the integrated
+    #     menu hook opens regardless of conductor state.
+    replace_any(
+        sdl_app,
+        [
+            # pristine
             "\t\t\t\tcase SDL_FINGERDOWN:\n"
             "\t\t\t\tcase SDL_FINGERUP:\n"
             "\t\t\t\t{\n"
             "\t\t\t\t\tswitch (event.tfinger.type)\n"
             "\t\t\t\t\t{\n"
             "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
+            # cached engine, build #46-#47 form
+            "\t\t\t\tcase SDL_FINGERDOWN:\n"
+            "\t\t\t\tcase SDL_FINGERUP:\n"
+            "\t\t\t\t{\n"
+            "\t\t\t\t\tif (event.type == SDL_FINGERDOWN)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tamagamiFingerCount++;\n"
+            "\t\t\t\t\t\tif (amagamiFingerCount == 2)\n"
+            "\t\t\t\t\t\t{\n"
+            "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
+            "\t\t\t\t\t\t\tTVPAddLog(ttstr(\"amagami two-finger right click\"));\n"
+            "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
+            "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
+            "\t\t\t\t\t\t}\n"
+            "\t\t\t\t\t}\n"
+            "\t\t\t\t\telse if (amagamiFingerCount > 0)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tamagamiFingerCount--;\n"
+            "\t\t\t\t\t}\n"
+            "\t\t\t\t\tswitch (event.tfinger.type)\n"
+            "\t\t\t\t\t{\n"
+            "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
+            # cached engine, build #33-#45 form (no log / shift strip)
             "\t\t\t\tcase SDL_FINGERDOWN:\n"
             "\t\t\t\tcase SDL_FINGERUP:\n"
             "\t\t\t\t{\n"
@@ -565,32 +821,59 @@ def main() -> None:
             "\t\t\t\t\tswitch (event.tfinger.type)\n"
             "\t\t\t\t\t{\n"
             "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
-            "two-finger right click",
-        )
-    # KAG's onPrimaryRightClick checks getKeyState(VK_LBUTTON): with the
-    # first finger still down, SDL reports the synthetic left button as
-    # held, so the game enters auto mode instead of opening the rclick
-    # menu. Hide the left button while a two-finger tap is in flight,
-    # and strip ssLeft from the synthesized right-click shift state.
-    replace_once(
-        sdl_app,
-        "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
-        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));\n"
-        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s));",
+        ],
+        "\t\t\t\tcase SDL_FINGERDOWN:\n"
+        "\t\t\t\tcase SDL_FINGERUP:\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tif (event.type == SDL_FINGERDOWN)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tamagamiFingerCount++;\n"
+        "\t\t\t\t\t\tif (amagamiFingerCount == 2)\n"
+        "\t\t\t\t\t\t{\n"
+        "\t\t\t\t\t\t\t// Cancel the held left down so the\n"
+        "\t\t\t\t\t\t\t// tap neither advances dialogue nor\n"
+        "\t\t\t\t\t\t\t// clicks a button; swallow its up.\n"
+        "\t\t\t\t\t\t\tamagamiHeldLeftDown = false;\n"
         "\t\t\t\t\t\t\tamagamiSuppressLeftUp = true;\n"
         "\t\t\t\t\t\t\tTVPAddLog(ttstr(\"amagami two-finger right click\"));\n"
         "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseDownInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
-        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));",
-        "two-finger right click shift state",
+        "\t\t\t\t\t\t\tTVPPostInputEvent(new tTVPOnMouseUpInputEvent(this->TJSNativeInstance, this->lastMouseX, this->lastMouseY, tTVPMouseButton::mbRight, s & ~ssLeft));\n"
+        "\t\t\t\t\t\t}\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\telse if (amagamiFingerCount > 0)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tamagamiFingerCount--;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\tswitch (event.tfinger.type)\n"
+        "\t\t\t\t\t{\n"
+        "\t\t\t\t\t\tcase SDL_FINGERDOWN:",
+        "two-finger right click",
     )
-    replace_once(
+
+    # 8e. KAG's onPrimaryRightClick checks getKeyState(VK_LBUTTON):
+    #     hide the synthetic left button while it is held or while a
+    #     two-finger tap is in flight, so the game does not enter
+    #     auto mode instead of opening the menu.
+    replace_any(
         sdl_app,
+        [
+            # pristine
+            "bool TVPGetKeyMouseAsyncState(tjs_uint keycode, bool getcurrent)\n"
+            "{\n"
+            "\tif (keycode >= VK_LBUTTON && keycode <= VK_XBUTTON2 && keycode != VK_CANCEL)",
+            # cached engine, build #46-#47 form
+            "bool TVPGetKeyMouseAsyncState(tjs_uint keycode, bool getcurrent)\n"
+            "{\n"
+            "\tif (keycode == VK_LBUTTON && amagamiSuppressLeftUp)\n"
+            "\t{\n"
+            "\t\treturn false;\n"
+            "\t}\n"
+            "\tif (keycode >= VK_LBUTTON && keycode <= VK_XBUTTON2 && keycode != VK_CANCEL)",
+        ],
         "bool TVPGetKeyMouseAsyncState(tjs_uint keycode, bool getcurrent)\n"
         "{\n"
-        "\tif (keycode >= VK_LBUTTON && keycode <= VK_XBUTTON2 && keycode != VK_CANCEL)",
-        "bool TVPGetKeyMouseAsyncState(tjs_uint keycode, bool getcurrent)\n"
-        "{\n"
-        "\tif (keycode == VK_LBUTTON && amagamiSuppressLeftUp)\n"
+        "\tif (keycode == VK_LBUTTON &&\n"
+        "\t\t(amagamiSuppressLeftUp || amagamiHeldLeftDown))\n"
         "\t{\n"
         "\t\treturn false;\n"
         "\t}\n"
@@ -598,6 +881,70 @@ def main() -> None:
         "two-finger hide left button state",
     )
 
+    # 8f. Flush a held left down once the two-finger window expires
+    #     (long press / skip while held).
+    replace_once(
+        sdl_app,
+        "void sdl_process_events()\n"
+        "{\n"
+        "\tif (!SDL_WasInit(SDL_INIT_EVENTS))\n"
+        "\t{\n"
+        "\t\treturn;\n"
+        "\t}\n",
+        "void sdl_process_events()\n"
+        "{\n"
+        "\tif (!SDL_WasInit(SDL_INIT_EVENTS))\n"
+        "\t{\n"
+        "\t\treturn;\n"
+        "\t}\n"
+        "\tif (amagamiHeldLeftDown && _currentWindowWindow &&\n"
+        "\t\tSDL_GetTicks() - amagamiHeldLeftDownTick >=\n"
+        "\t\t\tamagamiTwoFingerWindowMs)\n"
+        "\t{\n"
+        "\t\t_currentWindowWindow->AmagamiFlushHeldLeftDown();\n"
+        "\t}\n",
+        "two-finger held flush timer",
+    )
+
+    # 8g. SDL's launch-screen controller reports all orientations
+    #     and refuses autorotation, so the app starts portrait and
+    #     visibly rotates when the landscape launcher window appears
+    #     (build #47: launcher itself already appeared landscape,
+    #     with no transition). Pin it to landscape like the rest of
+    #     the app.
+    sdl_delegate = (engine / "external/SDL/src/video/uikit"
+                    / "SDL_uikitappdelegate.m")
+    if sdl_delegate.exists():
+        replace_once(
+            sdl_delegate,
+            "- (BOOL)shouldAutorotate\n"
+            "{\n"
+            "    /* If YES, the launch image will be incorrectly rotated in some cases. */\n"
+            "    return NO;\n"
+            "}\n"
+            "\n"
+            "- (NSUInteger)supportedInterfaceOrientations\n"
+            "{\n"
+            "    /* We keep the supported orientations unrestricted to avoid the case where\n"
+            "     * there are no common orientations between the ones set in Info.plist and\n"
+            "     * the ones set here (it will cause an exception in that case.) */\n"
+            "    return UIInterfaceOrientationMaskAll;\n"
+            "}",
+            "- (BOOL)shouldAutorotate\n"
+            "{\n"
+            "    /* Amagami: landscape-only app; let the launch screen\n"
+            "     * rotate to landscape instead of starting portrait. */\n"
+            "    return YES;\n"
+            "}\n"
+            "\n"
+            "- (NSUInteger)supportedInterfaceOrientations\n"
+            "{\n"
+            "    /* Amagami: match the landscape-only Info.plist so the\n"
+            "     * app never starts portrait and rotates visibly. */\n"
+            "    return UIInterfaceOrientationMaskLandscape;\n"
+            "}",
+            "SDL launch screen landscape",
+        )
 
     # 9. No fill/stretch mode: the game screen stays at the original
     #    4:3 letterbox. (Cached engines patched by older builds still
