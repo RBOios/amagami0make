@@ -573,7 +573,7 @@ static BOOL IsGameFolder(NSURL *url)
         alertControllerWithTitle:@"창 크기"
                          message:nil
                   preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak typeof(self) weakSelf = self;
+    __unsafe_unretained typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction
         actionWithTitle:self.fillMode ? @"✓ 화면 비율에 맞게 꽉 채우기"
                                       : @"화면 비율에 맞게 꽉 채우기"
